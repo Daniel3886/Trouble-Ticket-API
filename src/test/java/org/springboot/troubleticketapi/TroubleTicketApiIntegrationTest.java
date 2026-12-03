@@ -72,6 +72,36 @@ class TroubleTicketApiIntegrationTest {
     }
 
     @Test
+    void tokenWithoutExpShouldReturn401() {
+        ErrorJson error = client.get()
+                .header("Authorization", bearerWithoutExp("tenant-a"))
+                .exchange()
+                .expectStatus()
+                .isUnauthorized()
+                .expectBody(ErrorJson.class)
+                .returnResult()
+                .getResponseBody();
+
+        assertThat(error.code()).isEqualTo("UNAUTHORIZED");
+    }
+
+    @Test
+    void expiredTokenShouldReturn401() {
+        String expiredToken = bearerExpired("tenant-a");
+
+        ErrorJson error = client.get()
+                .header("Authorization", expiredToken)
+                .exchange()
+                .expectStatus()
+                .isUnauthorized()
+                .expectBody(ErrorJson.class)
+                .returnResult()
+                .getResponseBody();
+
+        assertThat(error.code()).isEqualTo("UNAUTHORIZED");
+    }
+
+    @Test
     void createIsIdempotentForSameTenantAndExternalId() {
         // given
         String body = createJson(uniqueExternalId(), ACTIVE_SERVICE);
@@ -270,6 +300,35 @@ class TroubleTicketApiIntegrationTest {
                 claims.claim("tenant_id", tenant);
             }
             SignedJWT jwt = new SignedJWT(new JWSHeader(JWSAlgorithm.HS256), claims.build());
+            jwt.sign(new MACSigner(JWT_SECRET.getBytes(StandardCharsets.UTF_8)));
+            return "Bearer " + jwt.serialize();
+        } catch (JOSEException e) {
+            throw new IllegalStateException(e);
+        }
+    }
+
+    private static String bearerWithoutExp(String tenant) {
+        try {
+            JWTClaimsSet.Builder claims = new JWTClaimsSet.Builder().subject("integration-test"); // no exp claim
+            if (tenant != null) {
+                claims.claim("tenant_id", tenant);
+            }
+            SignedJWT jwt = new SignedJWT(new JWSHeader(JWSAlgorithm.HS256), claims.build());
+            jwt.sign(new MACSigner(JWT_SECRET.getBytes(StandardCharsets.UTF_8)));
+            return "Bearer " + jwt.serialize();
+        } catch (JOSEException e) {
+            throw new IllegalStateException(e);
+        }
+    }
+
+    private static String bearerExpired(String tenant) {
+        try {
+            JWTClaimsSet claims = new JWTClaimsSet.Builder()
+                    .subject("integration-test")
+                    .claim("tenant_id", tenant)
+                    .expirationTime(Date.from(Instant.now().minusSeconds(300))) // 5 minutes in the past
+                    .build();
+            SignedJWT jwt = new SignedJWT(new JWSHeader(JWSAlgorithm.HS256), claims);
             jwt.sign(new MACSigner(JWT_SECRET.getBytes(StandardCharsets.UTF_8)));
             return "Bearer " + jwt.serialize();
         } catch (JOSEException e) {
