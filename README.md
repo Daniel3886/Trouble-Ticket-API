@@ -1,354 +1,354 @@
 # Trouble Ticket API
 
-Implementacja backendowa kontraktu `trouble-ticket-api.yaml`
+Backend implementation of the `trouble-ticket-api.yaml` contract.
 
-Technologie: Java 21, Spring Boot 4, Spring Security (OAuth2 Resource Server, JWT), Spring Data JPA, Flyway, PostgreSQL 17, Gradle, Spotless (palantir-java-format).
+Tech stack: Java 21, Spring Boot 4, Spring Security (OAuth2 Resource Server, JWT), Spring Data JPA, Flyway, PostgreSQL 17, Gradle, Spotless (palantir-java-format).
 
-Kontrakt API (źródło prawdy dla implementacji): [`src/main/resources/trouble-ticket-api.yaml`](src/main/resources/trouble-ticket-api.yaml). Plik jest oryginalną specyfikacją z zadania, bez zmian.
+API contract (the source of truth for the implementation): [`src/main/resources/trouble-ticket-api.yaml`](src/main/resources/trouble-ticket-api.yaml). The file is the original specification from the task, unchanged.
 
-## Zakres
+## Scope
 
-| Metoda | Ścieżka                           | Opis                                                             |
-|--------|-----------------------------------|------------------------------------------------------------------|
-| POST   | `/api/v1/troubleTicket`           | Utworzenie zgłoszenia (idempotentne po `(tenantId, externalId)`) |
-| GET    | `/api/v1/troubleTicket`           | Lista zgłoszeń tenanta (wersja skrócona)                         |
-| GET    | `/api/v1/troubleTicket/{id}`      | Pełna reprezentacja zgłoszenia                                   |
-| PATCH  | `/api/v1/troubleTicket/{id}`      | Zamknięcie zgłoszenia (dozwolony wyłącznie status `closed`)      |
-| POST   | `/api/v1/troubleTicket/{id}/note` | Dodanie notatki                                                  |
+| Method | Path                              | Description                                                   |
+|--------|-----------------------------------|---------------------------------------------------------------|
+| POST   | `/api/v1/troubleTicket`           | Create a ticket (idempotent on `(tenantId, externalId)`)      |
+| GET    | `/api/v1/troubleTicket`           | List the tenant's tickets (summary representation)            |
+| GET    | `/api/v1/troubleTicket/{id}`      | Full representation of a ticket                               |
+| PATCH  | `/api/v1/troubleTicket/{id}`      | Close a ticket (only the `closed` status is allowed)          |
+| POST   | `/api/v1/troubleTicket/{id}/note` | Add a note                                                    |
 
-## Struktura projektu
+## Project structure
 
-Kod jest podzielony według funkcjonalności biznesowej (package-by-feature), a nie według warstw technicznych.
-Klasa jest `public` tylko wtedy, gdy używa jej kod z innego pakietu; pozostałe są pakietowo-prywatne,
-więc granice między funkcjonalnościami pilnuje kompilator.
+The code is split by business feature (package-by-feature), not by technical layer.
+A class is `public` only when code from another package uses it; the rest are package-private,
+so the compiler enforces the boundaries between features.
 
 ```
 src/main/java/org/springboot/troubleticketapi/
-├── ticket/           # Zgłoszenia: kontroler, serwis (idempotencja, izolacja tenantów), encje zgłoszenia
-│                     # i notatek, repozytorium, rekordy żądań/odpowiedzi, enum TroubleTicketStatus.
-│                     # Notatka istnieje tylko w ramach zgłoszenia, więc nie ma osobnego pakietu ani repozytorium.
-│                     # Publiczne są tylko wyjątki obsługiwane w common: TicketNotFoundException
-│                     # i InvalidStatusException.
-├── servicecatalog/   # Usługi tenantów (tabela services). Na zewnątrz widoczny tylko ServiceCatalog
-│                     # (requireActiveService) i ServiceNotFoundException; encja i repozytorium są ukryte.
-├── security/         # Konfiguracja JWT, CurrentTenant (tenant z claimu tenant_id), błędy 401/403 w formacie Error
-└── common/           # Elementy wspólne dla wszystkich funkcjonalności: GlobalExceptionHandler,
-                      # rekord Error, enum ErrorCode, RequestIdFilter (nagłówek X-Request-ID)
+├── ticket/           # Tickets: controller, service (idempotency, tenant isolation), ticket and
+│                     # note entities, repository, request/response records, TroubleTicketStatus enum.
+│                     # A note only exists as part of a ticket, so it has no package or repository of its own.
+│                     # Only the exceptions handled in common are public: TicketNotFoundException
+│                     # and InvalidStatusException.
+├── servicecatalog/   # Tenant services (services table). Only ServiceCatalog (requireActiveService)
+│                     # and ServiceNotFoundException are visible outside; the entity and repository are hidden.
+├── security/         # JWT configuration, CurrentTenant (tenant from the tenant_id claim), 401/403 errors in Error format
+└── common/           # Shared by all features: GlobalExceptionHandler, Error record,
+                      # ErrorCode enum, RequestIdFilter (X-Request-ID header)
 
 src/main/resources/
 ├── application.yaml
-├── trouble-ticket-api.yaml   # kontrakt OpenAPI
+├── trouble-ticket-api.yaml   # OpenAPI contract
 └── db/
-    ├── migration/            # V1__init_schema.sql – schemat bazy (Flyway)
-    └── seed/                 # R__demo_services.sql – usługi demonstracyjne (tylko lokalnie)
+    ├── migration/            # V1__init_schema.sql – database schema (Flyway)
+    └── seed/                 # R__demo_services.sql – demo services (local only)
 
 src/test/java/org/springboot/troubleticketapi/
 ├── TroubleTicketApiIntegrationTest.java   # end-to-end: HTTP + JWT + PostgreSQL (Testcontainers)
 ├── ticket/                                # TroubleTicketControllerTest (@WebMvcTest), TroubleTicketServiceTest,
-│                                          # TicketFixtures (wspólne dane testowe)
-└── security/                              # SecurityTestConfig: udostępnia testom HTTP pakietowo-prywatną
-                                           # konfigurację bezpieczeństwa
+│                                          # TicketFixtures (shared test data)
+└── security/                              # SecurityTestConfig: exposes the package-private security
+                                           # configuration to the HTTP tests
 
-http/                         # Kolekcja żądań dla IntelliJ HTTP Client + instrukcja
+http/                         # Request collection for the IntelliJ HTTP Client + instructions
 ```
 
-## Uruchomienie
+## Running
 
-### Całe środowisko w Docker Compose (zalecane)
+### Full stack in Docker Compose (recommended)
 
-Wymagania: Docker z Docker Compose.
+Requirements: Docker with Docker Compose.
 
 ```bash
 docker compose up --build
 ```
 
-`compose.yaml` uruchamia dwa serwisy:
+`compose.yaml` starts two services:
 - `postgres`: PostgreSQL 17
-- `app`: obraz budowany z `Dockerfile`. Startuje, dopiero gdy baza jest gotowa. Jego `healthcheck` odpytuje `/actuator/health/readiness`, więc `docker compose ps` pokazuje `healthy`, gdy aplikacja może obsługiwać żądania.
+- `app`: the image built from the `Dockerfile`. It starts only once the database is ready. Its `healthcheck` polls `/actuator/health/readiness`, so `docker compose ps` shows `healthy` when the application can serve requests.
 
-API jest dostępne pod `http://localhost:8080`. 
+The API is available at `http://localhost:8080`.
 
-### Tryb deweloperski (aplikacja z IDE / Gradle)
+### Development mode (application from the IDE / Gradle)
 
-Wymagania: Java 21 oraz Docker.
+Requirements: Java 21 and Docker.
 
 ```bash
-cp .env.example .env            # m.in. FLYWAY_LOCATIONS z danymi demonstracyjnymi
-docker compose up -d postgres   # tylko baza
-./gradlew bootRun               # aplikacja na http://localhost:8080
+cp .env.example .env            # includes FLYWAY_LOCATIONS with demo data
+docker compose up -d postgres   # database only
+./gradlew bootRun               # application on http://localhost:8080
 ```
 
-Bez pliku `.env` aplikacja uruchomi same migracje schematu, bez usług demonstracyjnych (patrz "Dane startowe").
+Without a `.env` file the application runs only the schema migrations, without the demo services (see "Seed data").
 
-Swagger UI: `http://localhost:8080/swagger-ui/index.html`. Dokumentacja w Swagger UI jest generowana przez springdoc z kodu kontrolerów, a nie z pliku kontraktu. Kanonicznym opisem API pozostaje `trouble-ticket-api.yaml`.
+Swagger UI: `http://localhost:8080/swagger-ui/index.html`. The Swagger UI documentation is generated by springdoc from the controller code, not from the contract file. `trouble-ticket-api.yaml` remains the canonical description of the API.
 
-### Konfiguracja
+### Configuration
 
-Zmienne środowiskowe (wartości domyślne w `application.yaml` i `compose.yaml` są przeznaczone wyłącznie do lokalnego uruchomienia):
+Environment variables (the defaults in `application.yaml` and `compose.yaml` are meant for local runs only):
 
-| Zmienna                              | Domyślnie                                         | Znaczenie                                                                                         |
-|--------------------------------------|---------------------------------------------------|---------------------------------------------------------------------------------------------------|
-| `SPRING_DATASOURCE_URL`              | `jdbc:postgresql://localhost:5432/trouble_ticket` | URL połączenia z PostgreSQL                                                                       |
-| `POSTGRES_DB`                        | `trouble_ticket`                                  | Nazwa bazy tworzonej przez kontener                                                               |
-| `POSTGRES_USER`, `POSTGRES_PASSWORD` | `ticket_user` / `local_dev_password`              | Dane logowania używane przez aplikację i kontener                                                 |
-| `JWT_SECRET`                         | `local-dev-secret-change-me-1234567890`           | Klucz HMAC (HS256) do weryfikacji tokenów, min. 32 B                                              |
-| `FLYWAY_LOCATIONS`                   | `classpath:db/migration`                          | Migracje Flyway; `compose.yaml` i `.env.example` dodają `classpath:db/seed` (dane demonstracyjne) |
+| Variable                             | Default                                           | Meaning                                                                                            |
+|--------------------------------------|---------------------------------------------------|----------------------------------------------------------------------------------------------------|
+| `SPRING_DATASOURCE_URL`              | `jdbc:postgresql://localhost:5432/trouble_ticket` | PostgreSQL connection URL                                                                          |
+| `POSTGRES_DB`                        | `trouble_ticket`                                  | Name of the database created by the container                                                      |
+| `POSTGRES_USER`, `POSTGRES_PASSWORD` | `ticket_user` / `local_dev_password`              | Credentials used by the application and the container                                              |
+| `JWT_SECRET`                         | `local-dev-secret-change-me-1234567890`           | HMAC (HS256) key used to verify tokens, at least 32 bytes                                          |
+| `FLYWAY_LOCATIONS`                   | `classpath:db/migration`                          | Flyway migrations; `compose.yaml` and `.env.example` add `classpath:db/seed` (demo data)            |
 
-Zmienne można ustawić w pliku `.env`. Plik czyta zarówno `docker compose`, jak i sama aplikacja (`spring.config.import` w `application.yaml`, uruchomienie z katalogu projektu). Zmienne środowiskowe mają pierwszeństwo przed `.env`, a `.env` przed wartościami domyślnymi. W kontenerze `app` adres bazy jest ustawiany w `compose.yaml` na host `postgres`.
+The variables can be set in a `.env` file. The file is read both by `docker compose` and by the application itself (`spring.config.import` in `application.yaml`, when run from the project directory). Environment variables take precedence over `.env`, and `.env` takes precedence over the defaults. In the `app` container the database address is set in `compose.yaml` to the `postgres` host.
 
-### Dane startowe
+### Seed data
 
-Schemat bazy tworzy Flyway przy starcie aplikacji (`src/main/resources/db/migration`). Hibernate działa w trybie `ddl-auto: validate`: tylko sprawdza zgodność encji ze schematem i nigdy go nie zmienia.
+Flyway creates the database schema when the application starts (`src/main/resources/db/migration`). Hibernate runs with `ddl-auto: validate`: it only checks that the entities match the schema and never changes it.
 
-Tworzenie zgłoszenia wymaga istniejącej, aktywnej usługi w tabeli `services`,
-należącej do tenanta z tokenu (patrz "Walidacja usługi"). Usługi demonstracyjne ładuje migracja `db/seed/R__demo_services.sql`,
-włączana zmienną `FLYWAY_LOCATIONS` (ustawioną w `compose.yaml` i `.env.example`). Domyślnie, bez tej zmiennej, dane demonstracyjne nie są ładowane, więc nie trafią do innego środowiska.
+Creating a ticket requires an existing, active service in the `services` table
+that belongs to the tenant from the token (see "Service validation"). The demo services are loaded by the `db/seed/R__demo_services.sql` migration,
+enabled by the `FLYWAY_LOCATIONS` variable (set in `compose.yaml` and `.env.example`). By default, without that variable, the demo data is not loaded, so it can't end up in another environment.
 
-| `serviceId` | Tenant     | Aktywna | Wynik `POST` tokenem `tenant-a`  |
-|-------------|------------|---------|----------------------------------|
-| `987654321` | `tenant-a` | tak     | `201` (przykład ze specyfikacji) |
-| `987654322` | `tenant-a` | tak     | `201`                            |
-| `987654323` | `tenant-a` | nie     | `404 SERVICE_NOT_FOUND`          |
-| `123456789` | `tenant-b` | tak     | `404 SERVICE_NOT_FOUND`          |
+| `serviceId` | Tenant     | Active | `POST` result with a `tenant-a` token |
+|-------------|------------|--------|---------------------------------------|
+| `987654321` | `tenant-a` | yes    | `201` (the example from the spec)     |
+| `987654322` | `tenant-a` | yes    | `201`                                 |
+| `987654323` | `tenant-a` | no     | `404 SERVICE_NOT_FOUND`               |
+| `123456789` | `tenant-b` | yes    | `404 SERVICE_NOT_FOUND`               |
 
-`externalId` w żądaniu wybiera klient (dowolny niepusty tekst, np. `OK-123456`); ponowne wysłanie tego samego `externalId` zwraca `200` z istniejącym zgłoszeniem.
+The client picks the `externalId` in the request (any non-empty string, e.g. `OK-123456`); sending the same `externalId` again returns `200` with the existing ticket.
 
-Najprościej sprawdzić wszystkie endpointy kolekcją `http/trouble-ticket-api.http` (patrz "Ręczna weryfikacja API"). Przykład z `curl`:
+The easiest way to check every endpoint is the `http/trouble-ticket-api.http` collection (see "Manual API checks"). An example with `curl`:
 
 ```bash
 TOKEN=$(./gradlew -q generateToken)
 curl -i -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" \
-  -d '{"externalId":"OK-123456","serviceId":987654321,"description":"Brak transmisji","status":"new","note":"Pierwsza notatka"}' \
+  -d '{"externalId":"OK-123456","serviceId":987654321,"description":"No signal","status":"new","note":"First note"}' \
   http://localhost:8080/api/v1/troubleTicket
 ```
 
-### Uwierzytelnianie
+### Authentication
 
-Wszystkie endpointy `/api/v1/**` wymagają nagłówka `Authorization: Bearer <JWT>`. Token musi być podpisany algorytmem HS256 kluczem z `JWT_SECRET` i zawierać claim `tenant_id`.
+Every `/api/v1/**` endpoint requires an `Authorization: Bearer <JWT>` header. The token must be signed with HS256 using the key from `JWT_SECRET` and contain a `tenant_id` claim.
 
-Konfiguracja bezpieczeństwa (`SecurityConfig`):
-- `/api/v1/**`: wymaga poprawnego tokenu JWT,
-- `/swagger-ui/**`, `/v3/api-docs/**`: dostępne bez tokenu (Swagger UI i opis OpenAPI generowany przez springdoc),
-- `/error`: dostępne bez tokenu (wewnętrzny adres Spring Boota, na który trafiają błędy),
-- `/actuator/health/**`: dostępne bez tokenu (sondy dla Dockera i load balancera, patrz "Monitorowanie"),
-- pozostałe `/actuator/**` (`metrics`, `info`): wymagają poprawnego tokenu JWT,
-- każda inna ścieżka jest zablokowana: bez tokenu `401 UNAUTHORIZED`, z poprawnym tokenem `403 FORBIDDEN`.
+Security configuration (`SecurityConfig`):
+- `/api/v1/**`: requires a valid JWT,
+- `/swagger-ui/**`, `/v3/api-docs/**`: public (Swagger UI and the OpenAPI description generated by springdoc),
+- `/error`: public (Spring Boot's internal address that errors are forwarded to),
+- `/actuator/health/**`: public (probes for Docker and the load balancer, see "Monitoring"),
+- other `/actuator/**` endpoints (`metrics`, `info`): require a valid JWT,
+- any other path is blocked: `401 UNAUTHORIZED` without a token, `403 FORBIDDEN` with a valid one.
 
-API jest bezstanowe (bez sesji, `SessionCreationPolicy.STATELESS`), a ochrona CSRF jest wyłączona,
-ponieważ uwierzytelnianie odbywa się tokenem w nagłówku, a nie ciasteczkiem. Walidator tokenu sprawdza podpis oraz `exp` i `nbf` (z tolerancją 60 s na różnicę zegarów).
+The API is stateless (no session, `SessionCreationPolicy.STATELESS`) and CSRF protection is disabled,
+because authentication uses a token in a header, not a cookie. The token validator checks the signature and `exp` and `nbf` (with 60 s of tolerance for clock skew).
 
-#### Tokeny testowe
+#### Test tokens
 
-Do ręcznej weryfikacji nie trzeba generować tokenów: kolekcja `http/trouble-ticket-api.http` zawiera gotowe tokeny (`tenant-a`, `tenant-b` oraz token bez `tenant_id`), ważne rok i podpisane domyślnym lokalnym sekretem.
+Manual checks don't require generating tokens: the `http/trouble-ticket-api.http` collection contains ready-made tokens (`tenant-a`, `tenant-b` and a token without `tenant_id`), valid for a year and signed with the default local secret.
 
-Własny token JWT generuje zadanie Gradle:
+A Gradle task generates your own JWT:
 
 ```bash
-./gradlew -q generateToken                                     # tenant-a, ważny 1 h
+./gradlew -q generateToken                                     # tenant-a, valid for 1 h
 ./gradlew -q generateToken -Ptenant=tenant-b -PttlSeconds=7200 # tenant-b
 ```
 
-Zadanie podpisuje token HS256 tym samym sekretem co aplikacja i ustala go w tej samej kolejności: zmienna `JWT_SECRET`, potem plik `.env`, na końcu domyślna wartość lokalna. Token zawiera `sub`, `tenant_id`, `iat` i `exp`.
+The task signs the token with HS256 using the same secret as the application and resolves it in the same order: the `JWT_SECRET` variable, then the `.env` file, and finally the local default. The token contains `sub`, `tenant_id`, `iat` and `exp`.
 
-## Monitorowanie (Spring Boot Actuator)
+## Monitoring (Spring Boot Actuator)
 
-| Endpoint                     | Token | Do czego służy                                                                                        |
-|------------------------------|-------|-------------------------------------------------------------------------------------------------------|
-| `/actuator/health/liveness`  | nie   | Czy proces działa. Niepowodzenie oznacza: zrestartuj kontener                                         |
-| `/actuator/health/readiness` | nie   | Czy aplikacja może obsługiwać ruch (w tym połączenie z bazą). Niepowodzenie: nie kieruj do niej żądań |
-| `/actuator/health`           | nie   | Stan zbiorczy (`UP`/`DOWN`), bez szczegółów                                                           |
-| `/actuator/metrics`          | tak   | Metryki Micrometer, np. `http.server.requests` (liczba i czas żądań per endpoint)                     |
-| `/actuator/info`             | tak   | Informacje o aplikacji                                                                                |
+| Endpoint                     | Token | Purpose                                                                                            |
+|------------------------------|-------|----------------------------------------------------------------------------------------------------|
+| `/actuator/health/liveness`  | no    | Is the process alive. Failure means: restart the container                                         |
+| `/actuator/health/readiness` | no    | Can the application take traffic (including the database connection). Failure: stop routing to it  |
+| `/actuator/health`           | no    | Aggregate status (`UP`/`DOWN`), without details                                                    |
+| `/actuator/metrics`          | yes   | Micrometer metrics, e.g. `http.server.requests` (request count and duration per endpoint)          |
+| `/actuator/info`             | yes   | Application information                                                                            |
 
-Decyzje:
-- **Baza tylko w readiness.** Grupa `readiness` zawiera stan bazy (`management.endpoint.health.group.readiness.include: readinessState,db`), a `liveness` nie. Gdy baza nie działa, aplikacja przestaje przyjmować ruch, ale nie jest restartowana: restart aplikacji nie naprawi bazy, a przy wielu instancjach prowadziłby do restartowania wszystkich naraz.
-- **Sondy są publiczne, metryki nie.** Docker i load balancer nie mają tokenu, a odpowiedź sondy zawiera tylko status. Metryki ujawniają nazwy endpointów, użycie pamięci i rozmiar puli połączeń, więc wymagają tokenu.
-- **Bez szczegółów w health.** `show-details` zostaje domyślne (`never`), żeby publiczny endpoint nie pokazywał typu bazy ani ścieżek dysku.
+Decisions:
+- **Database in readiness only.** The `readiness` group includes the database state (`management.endpoint.health.group.readiness.include: readinessState,db`), and `liveness` does not. When the database is down, the application stops taking traffic but isn't restarted: restarting the application won't fix the database, and with several instances it would restart all of them at once.
+- **Probes are public, metrics are not.** Docker and the load balancer have no token, and a probe response contains only the status. Metrics reveal endpoint names, memory usage and connection pool size, so they require a token.
+- **No details in health.** `show-details` stays at the default (`never`), so the public endpoint doesn't reveal the database type or disk paths.
 
-Każda linia logu zapisana w trakcie obsługi żądania zawiera jego `requestId` (`RequestIdFilter` umieszcza go w MDC, wzorzec `logging.pattern.level` go wypisuje), np.:
+Every log line written while handling a request contains its `requestId` (`RequestIdFilter` puts it in the MDC, and the `logging.pattern.level` pattern prints it), for example:
 
 ```
 DEBUG [b5817197-e663-4dac-aa25-08069a528036] ... org.hibernate.SQL : select ...
 ```
 
-Ten sam identyfikator klient dostaje w nagłówku `X-Request-ID` i w polu `requestId` błędu, więc zgłoszony problem można odnaleźć w logach.
+The client gets the same identifier in the `X-Request-ID` header and in the error's `requestId` field, so a reported problem can be found in the logs.
 
-Sprawdzenie ręczne (aplikacja uruchomiona):
+Manual check (application running):
 
 ```bash
 curl -i localhost:8080/actuator/health/readiness              # 200 {"status":"UP"}
 curl -i localhost:8080/actuator/metrics                       # 401 UNAUTHORIZED
 TOKEN=$(./gradlew -q generateToken)
 curl -s -H "Authorization: Bearer $TOKEN" localhost:8080/actuator/metrics/http.server.requests
-docker compose stop postgres                                  # readiness: 503 {"status":"DOWN"}, liveness nadal UP
+docker compose stop postgres                                  # readiness: 503 {"status":"DOWN"}, liveness still UP
 docker compose start postgres
 ```
 
-## Ręczna weryfikacja API
+## Manual API checks
 
-`http/trouble-ticket-api.http` to kolekcja 28 żądań dla IntelliJ HTTP Client: wszystkie endpointy,
-ścieżki poprawne i błędy wymagane przez kontrakt (400, 401, 403, 404). 
-Każde żądanie ma skrypt sprawdzający status, `Error.code` oraz najważniejsze pola i nagłówki (`Location`, `X-Request-ID`).
-Uruchomienie: `docker compose up --build`, następnie w IntelliJ prawy przycisk na pliku → *Run All*.
-Szczegóły i tabela oczekiwanych odpowiedzi: [`http/README.md`](http/README.md).
+`http/trouble-ticket-api.http` is a collection of 28 requests for the IntelliJ HTTP Client: every endpoint,
+the happy paths and the errors the contract requires (400, 401, 403, 404).
+Each request has a script that checks the status, `Error.code` and the most important fields and headers (`Location`, `X-Request-ID`).
+To run it: `docker compose up --build`, then in IntelliJ right-click the file → *Run All*.
+Details and the table of expected responses: [`http/README.md`](http/README.md).
 
-## Testy
+## Tests
 
 ```bash
-./gradlew test   # wymaga uruchomionego Dockera (Testcontainers)
+./gradlew test   # requires a running Docker (Testcontainers)
 ```
 
-Testy są podzielone na trzy poziomy:
+The tests are split into three levels:
 
-- **`TroubleTicketApiIntegrationTest`**: test end-to-end. Prawdziwy serwer HTTP na losowym porcie, prawdziwe bezpieczeństwo (token JWT podpisany tym samym sekretem) i PostgreSQL 17 w kontenerze (Testcontainers) z migracjami Flyway i danymi demonstracyjnymi. Obejmuje:
-  - idempotencję tworzenia (`201`, potem `200` z tym samym `id`),
-  - pełny przebieg: utworzenie, dodanie notatki, zamknięcie,
-  - izolację tenantów (zgłoszenie `tenant-a` niewidoczne dla `tenant-b`),
-  - nieaktywną usługę (`404 SERVICE_NOT_FOUND`) i token bez `tenant_id` (`403 MISSING_TENANT`),
-  - wyścig: 8 równoległych żądań z tym samym `externalId` tworzy dokładnie jedno zgłoszenie,
-  - Actuator: sonda readiness jest dostępna bez tokenu i zwraca `UP`, a `/actuator/metrics` bez tokenu zwraca `401`.
+- **`TroubleTicketApiIntegrationTest`**: end-to-end test. A real HTTP server on a random port, real security (a JWT signed with the same secret) and PostgreSQL 17 in a container (Testcontainers) with the Flyway migrations and demo data. It covers:
+  - create idempotency (`201`, then `200` with the same `id`),
+  - the full flow: create, add a note, close,
+  - tenant isolation (a `tenant-a` ticket is invisible to `tenant-b`),
+  - an inactive service (`404 SERVICE_NOT_FOUND`) and a token without `tenant_id` (`403 MISSING_TENANT`),
+  - a race: 8 parallel requests with the same `externalId` create exactly one ticket,
+  - Actuator: the readiness probe is reachable without a token and returns `UP`, and `/actuator/metrics` without a token returns `401`.
 
-  Test czyta JSON do własnych rekordów zamiast klas produkcyjnych, więc zmiana nazwy pola w odpowiedzi API go zepsuje, tak jak powinna.
-- **`TroubleTicketControllerTest`** (`@WebMvcTest`): warstwa HTTP z zamockowanym serwisem, bez bazy. Sprawdza kody odpowiedzi, nagłówek `Location`, kształt JSON, `401` w formacie `Error`, obsługę błędów (`404`/`405` w formacie `Error`, `409` przy konflikcie wersji, `500` bez treści wewnętrznego wyjątku) oraz walidację: test parametryzowany (`@ParameterizedTest`) przechodzi przez listę niepoprawnych ciał żądania i dla każdego oczekuje `400 VALIDATION_ERROR` z odpowiednim komunikatem.
-- **`TroubleTicketServiceTest`**: testy jednostkowe serwisu (JUnit 5 + Mockito), bez bazy danych. Repozytorium zgłoszeń, `ServiceCatalog` i `CurrentTenant` są zamockowane. Obejmują:
-  - tworzenie zgłoszenia i przypisanie tenanta z kontekstu uwierzytelnienia,
-  - idempotencję: dla istniejącego `(tenantId, externalId)` zwracane jest istniejące zgłoszenie, bez zapisu i bez nadpisania opisu ani notatek,
-  - odrzucenie niedozwolonego statusu (innego niż `new` przy tworzeniu i `closed` przy zamykaniu),
-  - wyścig przy tworzeniu: gdy zapis trafi na unikalny indeks, zwracane jest zgłoszenie utworzone przez równoległe żądanie (`created = false`),
-  - walidację usługi (`ServiceNotFoundException`),
-  - listowanie i pobieranie zgłoszeń z filtrem tenanta,
-  - zamykanie zgłoszenia i błąd dla nieistniejącego zgłoszenia,
-  - dodawanie notatki i zwracanie dokładnie dodanej notatki.
+  The test reads JSON into its own records instead of the production classes, so renaming a field in the API response breaks it, as it should.
+- **`TroubleTicketControllerTest`** (`@WebMvcTest`): the HTTP layer with a mocked service, no database. It checks status codes, the `Location` header, the JSON shape, `401` in `Error` format, error handling (`404`/`405` in `Error` format, `409` on a version conflict, `500` without the internal exception's message) and validation: a parameterized test (`@ParameterizedTest`) goes through a list of invalid request bodies and expects `400 VALIDATION_ERROR` with the matching message for each.
+- **`TroubleTicketServiceTest`**: unit tests of the service (JUnit 5 + Mockito), no database. The ticket repository, `ServiceCatalog` and `CurrentTenant` are mocked. They cover:
+  - creating a ticket and assigning the tenant from the authentication context,
+  - idempotency: for an existing `(tenantId, externalId)` the existing ticket is returned, with no save and without overwriting the description or notes,
+  - rejecting a disallowed status (anything other than `new` on create and `closed` on close),
+  - the create race: when the save hits the unique index, the ticket created by the parallel request is returned (`created = false`),
+  - service validation (`ServiceNotFoundException`),
+  - listing and fetching tickets filtered by tenant,
+  - closing a ticket and the error for a missing ticket,
+  - adding a note and returning exactly the added note.
 
-Wszystkie testy mają strukturę given/when/then (komentarze oddzielają przygotowanie danych, wywołanie i sprawdzenie). Wspólne dane testowe są w `TicketFixtures` i metodach pomocniczych testu integracyjnego, a sprawdzenia wielu pól naraz używają miękkich asercji (`SoftAssertions`, `andExpectAll`), które raportują wszystkie różnice jednocześnie zamiast zatrzymać się na pierwszej.
+All tests follow a given/when/then structure (comments separate the setup, the call and the checks). Shared test data lives in `TicketFixtures` and in the integration test's helper methods, and checks of several fields at once use soft assertions (`SoftAssertions`, `andExpectAll`), which report every mismatch at once instead of stopping at the first one.
 
-Docker jest potrzebny tylko dla `TroubleTicketApiIntegrationTest`; testy kontrolera i serwisu działają bez bazy.
+Docker is needed only for `TroubleTicketApiIntegrationTest`; the controller and service tests run without a database.
 
-Obraz Dockera buduje wyłącznie plik jar poleceniem `./gradlew bootJar`, które nie uruchamia testów. Testy uruchamia się osobno (`./gradlew test`), dzięki czemu `docker compose up --build` pozostaje szybkie.
+The Docker image builds only the jar, with `./gradlew bootJar`, which doesn't run the tests. The tests run separately (`./gradlew test`), which keeps `docker compose up --build` fast.
 
 ## CI
 
-`.github/workflows/ci.yml` (GitHub Actions) uruchamia się dla każdego pull requesta i każdego pusha do `main`. Ma dwa niezależne zadania:
-- **Tests and formatting:** `./gradlew check` na Javie 21, czyli wszystkie testy (także integracyjny z Testcontainers, bo runner GitHuba ma Dockera) i kontrola formatowania Spotless. Gdy testy nie przejdą, raport HTML jest dołączany do przebiegu jako artefakt `test-report`.
-- **Docker image builds:** `docker build`, który sprawdza, że obraz z `Dockerfile` nadal się buduje.
+`.github/workflows/ci.yml` (GitHub Actions) runs on every pull request and every push to `main`. It has two independent jobs:
+- **Tests and formatting:** `./gradlew check` on Java 21, i.e. all the tests (including the Testcontainers integration test, since the GitHub runner has Docker) and the Spotless format check. When the tests fail, the HTML report is attached to the run as the `test-report` artifact.
+- **Docker image builds:** `docker build`, which checks that the image from the `Dockerfile` still builds.
 
-Workflow nie wdraża aplikacji ani nie publikuje obrazu: projekt nie ma środowiska docelowego.
+The workflow doesn't deploy the application or publish the image: the project has no target environment.
 
-## Styl kodu
+## Code style
 
-Formatowanie wymusza Spotless z palantir-java-format (styl google-java-format, 120 znaków w linii, wcięcie 4 spacje), więc styl nie zależy od ustawień IDE ani od osoby piszącej kod.
+Formatting is enforced by Spotless with palantir-java-format (google-java-format style, 120 characters per line, 4-space indent), so the style doesn't depend on IDE settings or on who wrote the code.
 
 ```bash
-./gradlew spotlessApply   # formatuje kod
-./gradlew check           # testy + kontrola formatowania; niesformatowany kod kończy się błędem
+./gradlew spotlessApply   # formats the code
+./gradlew check           # tests + format check; unformatted code fails the build
 ```
 
-W IntelliJ IDEA ten sam format daje wtyczka palantir-java-format (włączona w ustawieniach wtyczki), dzięki czemu skrót formatowania w IDE i Spotless dają identyczny wynik.
+In IntelliJ IDEA the palantir-java-format plugin (enabled in the plugin settings) gives the same format, so the IDE's format shortcut and Spotless produce identical output.
 
-## Decyzje i założenia
+## Decisions and assumptions
 
-### Model domenowy
-- Modelem domenowym jest encja `TroubleTicketEntity` razem z notatkami (`NoteEntity`). Stan zgłoszenia zmieniają wyłącznie jej metody: konstruktor (nowe zgłoszenie zawsze ma status `new`), `addNote` i `close`.
-- Encje nie mają setterów, a konstruktor bezargumentowy jest `protected` (potrzebuje go tylko JPA). Kod spoza encji nie może więc ustawić dowolnego statusu ani utworzyć niekompletnego zgłoszenia.
-- Notatka powstaje tylko przez `addNote`, więc zawsze należy do swojego zgłoszenia. Nie ma własnego repozytorium: zapisuje się kaskadowo razem ze zgłoszeniem.
-- `TroubleTicketService` koordynuje przypadek użycia: ustala tenanta, wczytuje zgłoszenie, wywołuje metodę encji i mapuje wynik na odpowiedź. Sam nie zmienia pól encji.
-- Rekordy (`TroubleTicketCreateRequest`, `TroubleTicket`, `TroubleTicketSummary`, `Note` itd.) opisują wyłącznie format API: ich nazwy odpowiadają schematom kontraktu i nie zawierają logiki. Kontroler nigdy nie zwraca encji bezpośrednio.
+### Domain model
+- The domain model is the `TroubleTicketEntity` entity together with its notes (`NoteEntity`). Only its methods change a ticket's state: the constructor (a new ticket always has the `new` status), `addNote` and `close`.
+- The entities have no setters, and the no-argument constructor is `protected` (only JPA needs it). Code outside the entity can't set an arbitrary status or create an incomplete ticket.
+- A note is created only through `addNote`, so it always belongs to its ticket. It has no repository of its own: it is saved by cascade together with the ticket.
+- `TroubleTicketService` coordinates the use case: it resolves the tenant, loads the ticket, calls the entity's method and maps the result to a response. It doesn't change entity fields itself.
+- The records (`TroubleTicketCreateRequest`, `TroubleTicket`, `TroubleTicketSummary`, `Note` etc.) describe only the API format: their names match the contract's schemas and they contain no logic. The controller never returns an entity directly.
 
-### Idempotencja tworzenia
-Klucz idempotencji to `(tenantId, externalId)`. Jeśli zgłoszenie już istnieje, API zwraca `200 OK` z aktualną reprezentacją zasobu, bez jego modyfikacji (opis, usługa i notatka z ponowionego żądania są ignorowane). Nowe zgłoszenie zwraca `201 Created`. Nagłówek `Location` jest zwracany w obu przypadkach, zgodnie ze specyfikacją. Serwis zwraca `CreateResult(ticket, created)`, dzięki czemu kontroler wybiera kod odpowiedzi bez dodatkowego zapytania.
+### Create idempotency
+The idempotency key is `(tenantId, externalId)`. If the ticket already exists, the API returns `200 OK` with the current representation of the resource, without modifying it (the description, service and note from the repeated request are ignored). A new ticket returns `201 Created`. The `Location` header is returned in both cases, as the specification requires. The service returns `CreateResult(ticket, created)`, so the controller picks the status code without an extra query.
 
-Unikalność jest wymuszona także w bazie (`unique_tenant_external_id`).
+Uniqueness is also enforced in the database (`unique_tenant_external_id`).
 
-### Izolacja tenantów
-Tenant wynika wyłącznie z claimu `tenant_id` zweryfikowanego tokenu, nigdy z parametrów żądania. Każde zapytanie o zgłoszenia zawiera `tenantId`. Zgłoszenie innego tenanta jest traktowane jak nieistniejące i zwraca `404 TROUBLE_TICKET_NOT_FOUND`, żeby nie ujawniać istnienia zasobu.
+### Tenant isolation
+The tenant comes only from the `tenant_id` claim of the verified token, never from request parameters. Every ticket query includes `tenantId`. Another tenant's ticket is treated as non-existent and returns `404 TROUBLE_TICKET_NOT_FOUND`, so the resource's existence isn't revealed.
 
-### Walidacja usługi (`SERVICE_NOT_FOUND`)
-Specyfikacja wymaga `404 SERVICE_NOT_FOUND`, gdy usługa nie istnieje, nie jest aktywna albo nie należy do tenanta. Projekt nie ma dostępu do zewnętrznego katalogu usług, dlatego przyjąłem uproszczenie: tabela `services` (`id`, `tenant_id`, `active`) w tej samej bazie, sprawdzana przez `ServiceCatalog.requireActiveService` (pakiet `servicecatalog`).
+### Service validation (`SERVICE_NOT_FOUND`)
+The specification requires `404 SERVICE_NOT_FOUND` when the service doesn't exist, isn't active or doesn't belong to the tenant. The project has no access to an external service catalog, so I made a simplification: a `services` table (`id`, `tenant_id`, `active`) in the same database, checked by `ServiceCatalog.requireActiveService` (the `servicecatalog` package).
 
-Kolejność kroków przy tworzeniu: walidacja żądania (400), wyszukanie istniejącego zgłoszenia (200), walidacja usługi (404), zapis (201). Sprawdzenie usługi następuje celowo po wyszukaniu idempotentnym: ponowienie żądania dla istniejącego zgłoszenia powinno zwrócić `200`, nawet jeśli usługa została w międzyczasie dezaktywowana.
+Order of steps on create: request validation (400), lookup of an existing ticket (200), service validation (404), save (201). The service check deliberately comes after the idempotent lookup: retrying the request for an existing ticket should return `200` even if the service was deactivated in the meantime.
 
-Uproszczenie: `services.id` jest samodzielnym kluczem głównym, więc ten sam identyfikator usługi nie może należeć do dwóch tenantów. W produkcji klucz powinien być złożony `(id, tenant_id)` albo walidacja powinna odpytywać system źródłowy usług.
+Simplification: `services.id` is a standalone primary key, so the same service ID can't belong to two tenants. In production the key should be the composite `(id, tenant_id)`, or the validation should query the source system for services.
 
-### Statusy
-- Tworzenie przyjmuje tylko `new`. Inna wartość lub jej brak to `400`.
-- PATCH przyjmuje tylko `closed`. Inna wartość lub jej brak to `400`.
-- W kodzie jest jeden enum `TroubleTicketStatus` z pełnym cyklem życia zgłoszenia. Kontrakt definiuje osobne schematy `TroubleTicketCreateStatus` i `TroubleTicketCloseStatus`, ale to ograniczenia wejścia poszczególnych endpointów, a nie osobne rodzaje statusu. Odwzorowanie ich trzema enumami dublowało kod (`@JsonCreator`/`@JsonValue`) i powodowało, że sprawdzenia w serwisie nigdy nie mogły się nie powieść.
-- Wartość spoza enuma (np. `"foo"`) odrzuca deserializacja (`Field 'status' has an invalid value`). Poprawny status, który nie jest dozwolony w danym endpoincie (np. `"resolved"` przy tworzeniu), odrzuca serwis wyjątkiem `InvalidStatusException` (`Field 'status' must be 'new'` / `must be 'closed'`). Oba przypadki dają `400 VALIDATION_ERROR`.
-- Specyfikacja dopuszcza, że nowe zgłoszenie od razu ma status `acknowledged` (przetwarzanie po stronie Systemu Obsługi Zgłoszeń). Ta implementacja nie symuluje SOZ, więc nowe zgłoszenie ma status `new`. Pozostałe statusy (`acknowledged`, `inProgress`, `resolved`, `rejected`) istnieją w modelu, ale w v1 ustawiałby je tylko proces wewnętrzny, poza publicznym API.
-- Zamknięcie jest dozwolone z każdego statusu. Zamknięcie już zamkniętego zgłoszenia jest idempotentne i zwraca `200`. Kontrakt nie określa reguł przejść dla statusu źródłowego (np. czy można zamknąć `rejected`) przyjąłem, że ograniczenie dotyczy wyłącznie statusu docelowego.
+### Statuses
+- Create accepts only `new`. Any other value, or none, is `400`.
+- PATCH accepts only `closed`. Any other value, or none, is `400`.
+- The code has a single `TroubleTicketStatus` enum with the ticket's full lifecycle. The contract defines separate `TroubleTicketCreateStatus` and `TroubleTicketCloseStatus` schemas, but those are input constraints of individual endpoints, not separate kinds of status. Mapping them to three enums duplicated code (`@JsonCreator`/`@JsonValue`) and meant the checks in the service could never fail.
+- A value outside the enum (e.g. `"foo"`) is rejected by deserialization (`Field 'status' has an invalid value`). A valid status that isn't allowed on that endpoint (e.g. `"resolved"` on create) is rejected by the service with `InvalidStatusException` (`Field 'status' must be 'new'` / `must be 'closed'`). Both cases give `400 VALIDATION_ERROR`.
+- The specification allows a new ticket to start as `acknowledged` (processing on the Ticket Handling System side). This implementation doesn't simulate that system, so a new ticket has the `new` status. The remaining statuses (`acknowledged`, `inProgress`, `resolved`, `rejected`) exist in the model, but in v1 only an internal process outside the public API would set them.
+- Closing is allowed from any status. Closing an already closed ticket is idempotent and returns `200`. The contract doesn't define transition rules for the source status (e.g. whether a `rejected` ticket can be closed), so I assumed the restriction applies only to the target status.
 
-### Identyfikatory
-`id` zgłoszenia i notatki to UUID generowane przez aplikację. Przykłady w kontrakcie (`TT-2026-000001`, `NOTE-000001`) potraktowałem jako ilustracyjne, ponieważ schemat wymaga jedynie niepustego stringa. UUID nie ujawnia liczby zgłoszeń i nie wymaga sekwencji w bazie.
+### Identifiers
+Ticket and note `id`s are UUIDs generated by the application. I treated the examples in the contract (`TT-2026-000001`, `NOTE-000001`) as illustrative, since the schema only requires a non-empty string. A UUID doesn't reveal the number of tickets and doesn't need a database sequence.
 
-### Format błędów i request ID
-Błędy obsługiwane przez aplikację mają format `Error` (`code`, `message`, `requestId`):
+### Error format and request ID
+Errors handled by the application use the `Error` format (`code`, `message`, `requestId`):
 
-| Sytuacja                                                          | Status | `code`                     |
-|-------------------------------------------------------------------|--------|----------------------------|
-| Brakujące lub niepoprawne pole (walidacja `@Valid`)               | 400    | `VALIDATION_ERROR`         |
-| Niedozwolona wartość statusu, nieznane pole, zły typ, błędny JSON | 400    | `VALIDATION_ERROR`         |
-| Brak lub niepoprawny / wygasły token                              | 401    | `UNAUTHORIZED`             |
-| Token bez claimu `tenant_id`                                      | 403    | `MISSING_TENANT`           |
-| Poprawny token, ale ścieżka spoza `/api/v1` i dokumentacji        | 403    | `FORBIDDEN`                |
-| Zgłoszenie nie istnieje lub należy do innego tenanta              | 404    | `TROUBLE_TICKET_NOT_FOUND` |
-| Usługa nie istnieje, jest nieaktywna lub należy do innego tenanta | 404    | `SERVICE_NOT_FOUND`        |
-| Nieznana ścieżka w `/api/v1` (z poprawnym tokenem)                | 404    | `NOT_FOUND`                |
-| Niedozwolona metoda HTTP (np. `DELETE`)                           | 405    | `METHOD_NOT_ALLOWED`       |
-| Równoległa modyfikacja tego samego zgłoszenia (`@Version`)        | 409    | `CONFLICT`                 |
-| Nagłówek `Content-Type` inny niż JSON                             | 415    | `UNSUPPORTED_MEDIA_TYPE`   |
-| Nieoczekiwany błąd                                                | 500    | `INTERNAL_ERROR`           |
+| Situation                                                       | Status | `code`                     |
+|-----------------------------------------------------------------|--------|----------------------------|
+| Missing or invalid field (`@Valid` validation)                  | 400    | `VALIDATION_ERROR`         |
+| Disallowed status value, unknown field, wrong type, broken JSON | 400    | `VALIDATION_ERROR`         |
+| Missing or invalid / expired token                              | 401    | `UNAUTHORIZED`             |
+| Token without a `tenant_id` claim                               | 403    | `MISSING_TENANT`           |
+| Valid token, but a path outside `/api/v1` and the docs          | 403    | `FORBIDDEN`                |
+| Ticket doesn't exist or belongs to another tenant               | 404    | `TROUBLE_TICKET_NOT_FOUND` |
+| Service doesn't exist, is inactive or belongs to another tenant | 404    | `SERVICE_NOT_FOUND`        |
+| Unknown path under `/api/v1` (with a valid token)               | 404    | `NOT_FOUND`                |
+| Disallowed HTTP method (e.g. `DELETE`)                          | 405    | `METHOD_NOT_ALLOWED`       |
+| Concurrent modification of the same ticket (`@Version`)         | 409    | `CONFLICT`                 |
+| `Content-Type` header other than JSON                           | 415    | `UNSUPPORTED_MEDIA_TYPE`   |
+| Unexpected error                                                | 500    | `INTERNAL_ERROR`           |
 
-Wszystkie kody, ich status HTTP i domyślny komunikat są zdefiniowane w jednym miejscu, w enumie `ErrorCode`, którego używają zarówno `GlobalExceptionHandler`, jak i obsługa błędów 401/403 (`JsonSecurityErrorHandler`). Kontrakt definiuje kody `VALIDATION_ERROR`, `UNAUTHORIZED`, `FORBIDDEN`, `SERVICE_NOT_FOUND` i `TROUBLE_TICKET_NOT_FOUND`. Pozostałe opisują sytuacje, których kontrakt nie obejmuje. `MISSING_TENANT` jest bliższym odpowiednikiem `FORBIDDEN`, a reszta zastępuje domyślny format Spring Boota, żeby każda odpowiedź błędu miała kształt `Error` i `requestId`.
+All codes, their HTTP status and default message are defined in one place, the `ErrorCode` enum, used both by `GlobalExceptionHandler` and by the 401/403 error handling (`JsonSecurityErrorHandler`). The contract defines the codes `VALIDATION_ERROR`, `UNAUTHORIZED`, `FORBIDDEN`, `SERVICE_NOT_FOUND` and `TROUBLE_TICKET_NOT_FOUND`. The others describe situations the contract doesn't cover. `MISSING_TENANT` is a more specific counterpart of `FORBIDDEN`, and the rest replace Spring Boot's default format, so every error response has the `Error` shape and a `requestId`.
 
-Ciało żądania, którego nie da się odczytać (`HttpMessageNotReadableException`: nieznana wartość statusu, nieznane pole, zły typ, błędny JSON), zwraca `400 VALIDATION_ERROR`. Komunikat wskazuje wyłącznie nazwę pola (np. `Field 'status' has an invalid value`), a nie oryginalny komunikat Jacksona, który ujawniałby nazwy klas.
+A request body that can't be read (`HttpMessageNotReadableException`: unknown status value, unknown field, wrong type, broken JSON) returns `400 VALIDATION_ERROR`. The message names only the field (e.g. `Field 'status' has an invalid value`), not Jackson's original message, which would reveal class names.
 
-Niedozwolony status zgłasza serwis wyjątkiem `InvalidStatusException`, który `GlobalExceptionHandler` mapuje na `400 VALIDATION_ERROR`, tak samo jak pozostałe błędy walidacji.
+A disallowed status is reported by the service with `InvalidStatusException`, which `GlobalExceptionHandler` maps to `400 VALIDATION_ERROR`, like the other validation errors.
 
-Klient dostaje treść komunikatu wyjątku tylko dla wyjątków aplikacji (`TicketNotFoundException`, `ServiceNotFoundException`, `InvalidStatusException`, `MissingTenantException`). Ich komunikaty powtarzają jedynie to, co przysłał klient (np. `id`), więc niczego nie ujawniają. Wszystkie inne wyjątki dostają stały komunikat z `ErrorCode`:
-- Błędy samego Springa MVC (nieznana ścieżka, niedozwolona metoda, zły `Content-Type`) zachowują swój kod HTTP (`404`, `405`, `415`).
-- Każdy inny wyjątek to błąd programu: jego szczegóły (komunikat i stack trace) trafiają do logu razem z `requestId`, a klient dostaje `500 INTERNAL_ERROR` z ogólnym komunikatem i tym samym `requestId`, który może podać przy zgłaszaniu problemu. Komunikat wyjątku może pochodzić z biblioteki (np. fragment SQL), więc nigdy nie jest zwracany klientowi.
+The client gets the exception message only for the application's own exceptions (`TicketNotFoundException`, `ServiceNotFoundException`, `InvalidStatusException`, `MissingTenantException`). Their messages only repeat what the client sent (e.g. the `id`), so they reveal nothing. Every other exception gets a fixed message from `ErrorCode`:
+- Errors from Spring MVC itself (unknown path, disallowed method, wrong `Content-Type`) keep their HTTP status (`404`, `405`, `415`).
+- Any other exception is a program bug: its details (message and stack trace) go to the log together with the `requestId`, and the client gets `500 INTERNAL_ERROR` with a generic message and the same `requestId`, which it can quote when reporting the problem. An exception message can come from a library (e.g. a SQL fragment), so it is never returned to the client.
 
-Wcześniejsza wersja zwracała komunikat każdego `IllegalArgumentException` jako `400 ILLEGAL_ARGUMENT`, a pozostałe błędy w domyślnym formacie Spring Boota.
+An earlier version returned the message of every `IllegalArgumentException` as `400 ILLEGAL_ARGUMENT`, and other errors in Spring Boot's default format.
 
-Błędy 401 i 403 powstają w łańcuchu filtrów Spring Security, przed kontrolerem, dlatego obsługują je `AuthenticationEntryPoint` i `AccessDeniedHandler` (`JsonSecurityErrorHandler`), a nie `@RestControllerAdvice`. Wyjątkiem jest `MISSING_TENANT`: brak `tenant_id` wykrywa dopiero `CurrentTenant` w serwisie, a `403` zwraca `GlobalExceptionHandler`.
+401 and 403 errors are raised in the Spring Security filter chain, before the controller, so they are handled by the `AuthenticationEntryPoint` and `AccessDeniedHandler` (`JsonSecurityErrorHandler`), not by `@RestControllerAdvice`. The exception is `MISSING_TENANT`: a missing `tenant_id` is only detected by `CurrentTenant` in the service, and `GlobalExceptionHandler` returns the `403`.
 
-Token poprawnie podpisany, ale bez `tenant_id`, traktuję jako brak uprawnień (`403`): tożsamość jest zweryfikowana, ale nie da się ustalić zakresu danych.
+I treat a correctly signed token without `tenant_id` as a lack of permission (`403`): the identity is verified, but the data scope can't be determined.
 
-Każde żądanie otrzymuje UUID (`RequestIdFilter`, uruchamiany przed uwierzytelnieniem), zwracany jako `requestId` w obiekcie `Error` oraz w nagłówku `X-Request-ID` każdej odpowiedzi. Ten sam identyfikator trafia do każdej linii logu tego żądania (MDC, patrz "Monitorowanie").
+Every request gets a UUID (`RequestIdFilter`, which runs before authentication), returned as `requestId` in the `Error` object and in the `X-Request-ID` header of every response. The same identifier goes into every log line of that request (MDC, see "Monitoring").
 
 ### `additionalProperties: false`
-Specyfikacja zabrania nieznanych pól, a Spring Boot domyślnie je ignoruje. Włączono `spring.jackson.deserialization.fail-on-unknown-properties=true`, więc nieznane pole w żądaniu daje `400 VALIDATION_ERROR` w formacie `Error`.
+The specification forbids unknown fields, and Spring Boot ignores them by default. `spring.jackson.deserialization.fail-on-unknown-properties=true` is enabled, so an unknown field in a request gives `400 VALIDATION_ERROR` in `Error` format.
 
-### Limity długości
-Specyfikacja nie podaje maksymalnej długości tekstów. Kolumny `description` i `text` mają 5000 znaków, a `external_id` 255. Te same limity są walidowane w DTO (`@Length`/`@Size`), więc zbyt długa wartość daje `400 VALIDATION_ERROR`, a nie błąd bazy (`500`).
+### Length limits
+The specification gives no maximum text length. The `description` and `text` columns hold 5000 characters, and `external_id` 255. The same limits are validated in the DTOs (`@Length`/`@Size`), so a value that's too long gives `400 VALIDATION_ERROR` rather than a database error (`500`).
 
-### Notatki
-Notatki są zwracane w kolejności utworzenia (`@OrderBy("date ASC")`), więc notatka z żądania utworzenia jest zawsze pierwszym elementem `notes`, zgodnie z kontraktem. Endpoint dodawania notatki zwraca dokładnie tę notatkę, którą utworzyło żądanie (obiekt zwrócony przez `addNote`), a nie ostatni element listy. Notatka nie zmienia statusu zgłoszenia. Notatki można dodawać również do zamkniętego zgłoszenia, ponieważ kontrakt tego nie zabrania.
+### Notes
+Notes are returned in creation order (`@OrderBy("date ASC")`), so the note from the create request is always the first element of `notes`, as the contract requires. The add-note endpoint returns exactly the note the request created (the object returned by `addNote`), not the last element of the list. A note doesn't change the ticket's status. Notes can also be added to a closed ticket, since the contract doesn't forbid it.
 
-### Współbieżność
-Przy równoległym tworzeniu tego samego `(tenantId, externalId)` oba żądania mogą nie znaleźć zgłoszenia i oba spróbować je zapisać. Ostatecznym zabezpieczeniem jest unikalny indeks: drugi `INSERT` kończy się `DataIntegrityViolationException`, które serwis przechwytuje, a następnie odczytuje i zwraca zgłoszenie utworzone przez pierwsze żądanie (`200 OK`).
+### Concurrency
+When the same `(tenantId, externalId)` is created in parallel, both requests can miss the existing ticket and both try to save it. The final safeguard is the unique index: the second `INSERT` fails with `DataIntegrityViolationException`, which the service catches, then reads and returns the ticket created by the first request (`200 OK`).
 
-`createTroubleTicket` celowo nie jest oznaczony `@Transactional`. Każde wywołanie repozytorium działa we własnej krótkiej transakcji, więc nieudany zapis wycofuje tylko swoją transakcję, a ponowny odczyt startuje w nowej. Wewnątrz jednej transakcji PostgreSQL po błędzie odrzuca kolejne zapytania („current transaction is aborted”), więc odczyt w bloku `catch` zakończyłby się błędem `500`.
-- Zapis używa `saveAndFlush`, żeby `INSERT` trafił do bazy od razu i ewentualny błąd unikalności pojawił się wewnątrz `try`.
-- Odczytane zgłoszenie jest już odłączone od sesji, dlatego `findByTenantIdAndExternalId` ładuje notatki tym samym zapytaniem (`@EntityGraph(attributePaths = "notes")`). Bez tego odwołanie do leniwie ładowanej listy notatek kończyłoby się `LazyInitializationException`.
-- Wcześniejsza wersja zapisywała zgłoszenie w osobnej transakcji (`REQUIRES_NEW`), co wymagało dodatkowej klasy i dwóch połączeń z puli na jedno żądanie.
+`createTroubleTicket` is deliberately not annotated with `@Transactional`. Each repository call runs in its own short transaction, so a failed save rolls back only its own transaction, and the re-read starts in a new one. Inside a single transaction, PostgreSQL rejects further queries after an error ("current transaction is aborted"), so the read in the `catch` block would end in a `500`.
+- The save uses `saveAndFlush`, so the `INSERT` reaches the database immediately and a uniqueness error, if any, is raised inside the `try`.
+- The re-read ticket is already detached from the session, so `findByTenantIdAndExternalId` loads the notes in the same query (`@EntityGraph(attributePaths = "notes")`). Without it, accessing the lazily loaded notes list would throw `LazyInitializationException`.
+- An earlier version saved the ticket in a separate transaction (`REQUIRES_NEW`), which needed an extra class and two pool connections per request.
 
-Zachowanie sprawdza test integracyjny, który wysyła 8 równoległych żądań z tym samym `externalId` i oczekuje dokładnie jednego `201`.
+The integration test checks this behavior by sending 8 parallel requests with the same `externalId` and expecting exactly one `201`.
 
-Encja zgłoszenia ma pole `@Version` (blokowanie optymistyczne), które chroni przed nadpisaniem zmian przez równoległe transakcje. Konflikt (`OptimisticLockingFailureException`) zwraca `409 CONFLICT`, a klient może ponowić żądanie. API nie udostępnia wersji klientowi (brak `ETag` / `If-Match`), więc chroni tylko przed równoległym zapisem, nie przed nadpisaniem zmian, które klient wcześniej odczytał.
+The ticket entity has a `@Version` field (optimistic locking), which protects against concurrent transactions overwriting each other's changes. A conflict (`OptimisticLockingFailureException`) returns `409 CONFLICT`, and the client can retry the request. The API doesn't expose the version to the client (no `ETag` / `If-Match`), so it protects only against concurrent writes, not against overwriting changes the client read earlier.
 
-### Uwierzytelnianie
-Tokeny są weryfikowane współdzielonym sekretem HS256. To uproszczenie na potrzeby zadania.
+### Authentication
+Tokens are verified with a shared HS256 secret. This is a simplification for the task.
 
-### Brak paginacji
-Zgodnie ze specyfikacją lista zgłoszeń nie wspiera paginacji ani filtrowania. Przy dużej liczbie zgłoszeń na tenanta wymagałoby to rozszerzenia kontraktu.
+### No pagination
+As the specification says, the ticket list supports no pagination or filtering. With many tickets per tenant this would need an extension of the contract.
 
-## Znane ograniczenia i ryzyka
+## Known limitations and risks
 
-- **Ważność tokenu:** walidator JWT sprawdza `exp` i `nbf` tylko wtedy, gdy są obecne. Token bez `exp` jest akceptowany bezterminowo.
-- **Schemat bazy:** migracje Flyway są uruchamiane przy starcie aplikacji. Przy wielu instancjach lub dużych migracjach lepiej uruchamiać je osobnym krokiem wdrożenia.
-- **Katalog usług:** tabela `services` jest minimalnym substytutem zewnętrznego katalogu. Nie ma endpointu do zarządzania usługami.
-- **Kody spoza kontraktu:** `NOT_FOUND`, `METHOD_NOT_ALLOWED`, `CONFLICT`, `UNSUPPORTED_MEDIA_TYPE` i `INTERNAL_ERROR` nie występują w kontrakcie. Klient napisany ściśle według specyfikacji może ich nie rozpoznawać.
-- **Konfiguracja:** `application.yaml` ma domyślne wartości `JWT_SECRET` i `POSTGRES_PASSWORD` przeznaczone do lokalnego uruchomienia. Wdrożenie musi je nadpisać zmiennymi środowiskowymi.
-- **Logowanie:** konfiguracja loguje wszystkie zapytania SQL (`show-sql`, `org.hibernate.SQL: DEBUG`), co jest wygodne lokalnie, ale zbyt obszerne dla produkcji.
-- **Metryki:** są dostępne przez `/actuator/metrics`, ale nie są eksportowane do systemu monitoringu (np. Prometheus). Wymagałoby to dodatkowej zależności (`micrometer-registry-prometheus`) i miejsca, które je zbiera.
+- **Token lifetime:** the JWT validator checks `exp` and `nbf` only when they are present. A token without `exp` is accepted forever.
+- **Database schema:** Flyway migrations run when the application starts. With several instances or large migrations, it's better to run them as a separate deployment step.
+- **Service catalog:** the `services` table is a minimal substitute for an external catalog. There is no endpoint for managing services.
+- **Codes outside the contract:** `NOT_FOUND`, `METHOD_NOT_ALLOWED`, `CONFLICT`, `UNSUPPORTED_MEDIA_TYPE` and `INTERNAL_ERROR` don't appear in the contract. A client written strictly against the specification may not recognize them.
+- **Configuration:** `application.yaml` has default values for `JWT_SECRET` and `POSTGRES_PASSWORD` meant for local runs. A deployment must override them with environment variables.
+- **Logging:** the configuration logs every SQL query (`show-sql`, `org.hibernate.SQL: DEBUG`), which is handy locally but too verbose for production.
+- **Metrics:** they are available through `/actuator/metrics`, but aren't exported to a monitoring system (e.g. Prometheus). That would need an extra dependency (`micrometer-registry-prometheus`) and something that scrapes them.
