@@ -1,0 +1,7 @@
+spring:
+  flyway:
+    locations: classpath:db/migration,classpath:db/seed
+
+app:
+  security:
+    jwt-secret: test-secret-at-least-32-bytes-long-000

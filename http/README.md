@@ -6,7 +6,7 @@ the status code, the `Error.code`, and the important body fields and headers.
 
 ## Setup
 
-Start the stack: `docker compose up --build`. That's all: no environment has to be selected.
+Start the stack: `cp .env.example .env` (once), then `docker compose up --build`. No IntelliJ environment has to be selected.
 
 All variables are declared at the top of `trouble-ticket-api.http` as in-file variables
 (`@baseUrl = ...`, `@tokenA = ...`), so they resolve however the file is run, including
@@ -19,8 +19,8 @@ right-click → **Run All** on the file, which always runs without an environmen
 | `tokenB`        | JWT for `tenant-b`                                |
 | `tokenNoTenant` | JWT with an empty `tenant_id` (for the 403 check) |
 
-The tokens are valid for 1 year and are signed with the local default `JWT_SECRET`. They are
-committed on purpose: that secret is already public in `compose.yaml`, so anyone can mint the same
+The tokens are valid for 1 year and are signed with the local `JWT_SECRET` from `.env.example`. They
+are committed on purpose: that secret is already public in `.env.example`, so anyone can mint the same
 tokens, and they don't work against an app with a real secret. If you change `JWT_SECRET` in `.env`
 (or requests return 401), regenerate them with the commands in the file's header and paste them in.
 

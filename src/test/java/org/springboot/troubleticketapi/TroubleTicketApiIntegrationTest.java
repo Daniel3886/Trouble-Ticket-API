@@ -82,7 +82,7 @@ class TroubleTicketApiIntegrationTest {
                 .returnResult()
                 .getResponseBody();
 
-        assertThat(error.code()).isEqualTo("UNAUTHORIZED");
+        assertThat(error).extracting(ErrorJson::code).isEqualTo("UNAUTHORIZED");
     }
 
     @Test
@@ -98,7 +98,7 @@ class TroubleTicketApiIntegrationTest {
                 .returnResult()
                 .getResponseBody();
 
-        assertThat(error.code()).isEqualTo("UNAUTHORIZED");
+        assertThat(error).extracting(ErrorJson::code).isEqualTo("UNAUTHORIZED");
     }
 
     @Test
@@ -144,6 +144,7 @@ class TroubleTicketApiIntegrationTest {
                 .getResponseBody();
 
         // then
+        assertThat(closed).isNotNull();
         SoftAssertions.assertSoftly(softly -> {
             softly.assertThat(closed.id()).isEqualTo(id);
             softly.assertThat(closed.status()).isEqualTo("closed");
@@ -169,7 +170,7 @@ class TroubleTicketApiIntegrationTest {
                 .getResponseBody();
 
         // then
-        assertThat(error.code()).isEqualTo("TROUBLE_TICKET_NOT_FOUND");
+        assertThat(error).extracting(ErrorJson::code).isEqualTo("TROUBLE_TICKET_NOT_FOUND");
     }
 
     @Test
@@ -185,7 +186,7 @@ class TroubleTicketApiIntegrationTest {
                 .returnResult()
                 .getResponseBody();
 
-        assertThat(error.code()).isEqualTo("SERVICE_NOT_FOUND");
+        assertThat(error).extracting(ErrorJson::code).isEqualTo("SERVICE_NOT_FOUND");
     }
 
     @Test
@@ -199,7 +200,7 @@ class TroubleTicketApiIntegrationTest {
                 .returnResult()
                 .getResponseBody();
 
-        assertThat(error.code()).isEqualTo("MISSING_TENANT");
+        assertThat(error).extracting(ErrorJson::code).isEqualTo("MISSING_TENANT");
     }
 
     @Test
@@ -263,7 +264,7 @@ class TroubleTicketApiIntegrationTest {
     }
 
     private TicketJson postTicket(String body, int expectedStatus) {
-        return client.post()
+        TicketJson ticket = client.post()
                 .header("Authorization", bearer("tenant-a"))
                 .contentType(MediaType.APPLICATION_JSON)
                 .body(body)
@@ -273,6 +274,8 @@ class TroubleTicketApiIntegrationTest {
                 .expectBody(TicketJson.class)
                 .returnResult()
                 .getResponseBody();
+        assertThat(ticket).as("response body").isNotNull();
+        return ticket;
     }
 
     private static String createJson(String externalId, long serviceId) {
