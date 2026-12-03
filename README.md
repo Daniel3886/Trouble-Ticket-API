@@ -63,9 +63,10 @@ cp .env.example .env            # local configuration, see "Configuration"
 docker compose up --build
 ```
 
-`compose.yaml` starts two services:
+`compose.yaml` starts three services, in this order:
 - `postgres`: PostgreSQL 17
-- `app`: the image built from the `Dockerfile`. It starts only once the database is ready. Its `healthcheck` polls `/actuator/health/readiness`, so `docker compose ps` shows `healthy` when the application can serve requests.
+- `migrate`: a one-shot Flyway container (`flyway/flyway`) that applies the migrations and exits (see "Database migrations")
+- `app`: the image built from the `Dockerfile`. It starts only after `migrate` has exited successfully. Its `healthcheck` polls `/actuator/health/readiness`, so `docker compose ps` shows `healthy` when the application can serve requests.
 
 The API is available at `http://localhost:8080`.
 
@@ -75,7 +76,7 @@ Requirements: Java 21 and Docker.
 
 ```bash
 cp .env.example .env            # local configuration, including the demo data
-docker compose up -d postgres   # database only
+docker compose up -d migrate    # database + migrations (starts postgres, migrates, exits)
 ./gradlew bootRun               # application on http://localhost:8080
 ```
 
@@ -93,23 +94,33 @@ All configuration comes from environment variables. Neither `application.yaml` n
 | `POSTGRES_DB`                        | `trouble_ticket`                                  | Name of the database created by the container                                                      |
 | `POSTGRES_USER`, `POSTGRES_PASSWORD` | `ticket_user` / `local_dev_password`              | Credentials used by the application and the container                                              |
 | `JWT_SECRET`                         | `local-dev-secret-change-me-1234567890`           | HMAC (HS256) key used to verify tokens, at least 32 bytes                                          |
-| `FLYWAY_LOCATIONS`                   | `classpath:db/migration,classpath:db/seed`        | Flyway migrations; `classpath:db/seed` adds the demo data, so other environments set only `classpath:db/migration` |
+| `FLYWAY_LOCATIONS`                   | `filesystem:/flyway/db/migration,filesystem:/flyway/db/seed` | Used only by the `migrate` service. The `seed` location adds the demo data, so other environments list only `migration` |
 
 For local runs, `cp .env.example .env`. The `.env` file is read in two ways:
 - `docker compose` uses it for the `${...}` substitutions in `compose.yaml` and passes each container only the variables it needs (the `postgres` container never sees `JWT_SECRET`). Every variable in `compose.yaml` is written as `${VAR:?}`, so a missing one stops `docker compose up` before any container starts, e.g. `required variable JWT_SECRET is missing a value`. The fix is always the same: copy `.env.example` to `.env`, or set the variable in the environment.
 - The application reads it itself when run from the project directory (`spring.config.import` in `application.yaml`). Environment variables take precedence over `.env`.
 
-A missing variable stops the application at startup. For `JWT_SECRET` the error names the variable (`Could not resolve placeholder 'JWT_SECRET'`). For the datasource and Flyway settings the unresolved text ends up in the failure instead, e.g. `Driver org.postgresql.Driver claims to not accept jdbcUrl, ${SPRING_DATASOURCE_URL}`.
+A missing variable stops the application at startup. For `JWT_SECRET` the error names the variable (`Could not resolve placeholder 'JWT_SECRET'`). For the datasource settings the unresolved text ends up in the failure instead, e.g. `Driver org.postgresql.Driver claims to not accept jdbcUrl, ${SPRING_DATASOURCE_URL}`.
 
-The tests don't need a `.env`: `src/test/resources/config/application.yaml` sets the JWT secret and Flyway locations for tests only, and the integration test gets its database from Testcontainers.
+The tests don't need a `.env`: `src/test/resources/config/application.yaml` sets the JWT secret for tests only and turns Flyway back on (there is no separate migration step in tests), and the integration test gets its database from Testcontainers.
+
+### Database migrations
+
+The application never changes the database schema. `spring.flyway.enabled` is `false`, and Hibernate runs with `ddl-auto: validate`: it only checks that the entities match the schema and stops the application if they don't.
+
+Migrations (`src/main/resources/db/migration`) are a separate deployment step, the `migrate` service in `compose.yaml`:
+- it runs the official `flyway/flyway` image with `src/main/resources/db` mounted read-only, applies pending migrations and exits,
+- `app` has `depends_on: migrate: condition: service_completed_successfully`, so a failed migration means the application never starts.
+
+Why not at startup: with several instances, every one of them would try to migrate (they queue on Flyway's lock), and a long migration delays startup and the readiness probe. As a separate step, the migration runs exactly once per deployment and the instances only start on a ready schema. In Kubernetes the same role is played by a `Job` or a Helm `pre-upgrade` hook; a production setup would bake the SQL into a small image (`FROM flyway/flyway` + `COPY db`) instead of mounting it.
+
+The cost: running the application outside Docker needs the migration first (`docker compose up -d migrate`, see "Development mode").
 
 ### Seed data
 
-Flyway creates the database schema when the application starts (`src/main/resources/db/migration`). Hibernate runs with `ddl-auto: validate`: it only checks that the entities match the schema and never changes it.
-
 Creating a ticket requires an existing, active service in the `services` table
 that belongs to the tenant from the token (see "Service validation"). The demo services are loaded by the `db/seed/R__demo_services.sql` migration,
-enabled by adding `classpath:db/seed` to the `FLYWAY_LOCATIONS` variable (as `.env.example` does). An environment that sets only `classpath:db/migration` gets the schema without the demo data.
+which the `migrate` service applies when `FLYWAY_LOCATIONS` includes the `seed` location (as `.env.example` does). An environment that lists only the `migration` location gets the schema without the demo data.
 
 | `serviceId` | Tenant     | Active | `POST` result with a `tenant-a` token |
 |-------------|------------|--------|---------------------------------------|
@@ -376,12 +387,3 @@ Tokens are verified with a shared HS256 secret. This is a simplification for the
 
 ### No pagination
 As the specification says, the ticket list supports no pagination or filtering. With many tickets per tenant this would need an extension of the contract.
-
-## Known limitations and risks
-
-- **Token lifetime:** the JWT validator checks `exp` and `nbf` only when they are present. A token without `exp` is accepted forever.
-- **Database schema:** Flyway migrations run when the application starts. With several instances or large migrations, it's better to run them as a separate deployment step.
-- **Service catalog:** the `services` table is a minimal substitute for an external catalog. There is no endpoint for managing services.
-- **Codes outside the contract:** `CONFLICT` (409) and `INTERNAL_ERROR` (500) have no honest equivalent among the contract's codes, so they stay as they are (see "Mapping onto contract codes"). A client written strictly against the specification should treat an unknown `code` by its HTTP status.
-- **Logging:** the configuration logs every SQL query (`show-sql`, `org.hibernate.SQL: DEBUG`), which is handy locally but too verbose for production.
-- **Metrics:** they are available through `/actuator/metrics`, but aren't exported to a monitoring system (e.g. Prometheus). That would need an extra dependency (`micrometer-registry-prometheus`) and something that scrapes them.

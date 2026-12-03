@@ -14,18 +14,35 @@ services:
       timeout: 3s
       retries: 10
 
+  # One-shot migration step: applies db/migration (+ db/seed locally) and exits.
+  # The app starts only after it exits with code 0.
+  migrate:
+    image: flyway/flyway:12.4.0
+    container_name: trouble-ticket-migrate
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      FLYWAY_URL: jdbc:postgresql://postgres:5432/${POSTGRES_DB:-trouble_ticket}
+      FLYWAY_USER: ${POSTGRES_USER:-ticket_user}
+      FLYWAY_PASSWORD: ${POSTGRES_PASSWORD:-local_dev_password}
+      FLYWAY_LOCATIONS: ${FLYWAY_LOCATIONS:-filesystem:/flyway/db/migration,filesystem:/flyway/db/seed}
+    volumes:
+      - ./src/main/resources/db:/flyway/db:ro
+    command: migrate
+    restart: "no"
+
   app:
     build: .
     container_name: trouble-ticket-api
     depends_on:
-      postgres:
-        condition: service_healthy
+      migrate:
+        condition: service_completed_successfully
     environment:
       SPRING_DATASOURCE_URL: jdbc:postgresql://postgres:5432/${POSTGRES_DB:-trouble_ticket}
       POSTGRES_USER: ${POSTGRES_USER:-ticket_user}
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-local_dev_password}
       JWT_SECRET: ${JWT_SECRET:-local-dev-secret-change-me-1234567890}
-      FLYWAY_LOCATIONS: classpath:db/migration,classpath:db/seed
     ports:
       - "8080:8080"
     healthcheck:
