@@ -4,7 +4,7 @@ Backend implementation of the `trouble-ticket-api.yaml` contract.
 
 Tech stack: Java 21, Spring Boot 4, Spring Security (OAuth2 Resource Server, JWT), Spring Data JPA, Flyway, PostgreSQL 17, Gradle, Spotless (palantir-java-format).
 
-API contract (the source of truth for the implementation): [`src/main/resources/trouble-ticket-api.yaml`](src/main/resources/trouble-ticket-api.yaml). The file is the original specification from the task, unchanged.
+API contract (the source of truth for the implementation): [`src/main/resources/trouble-ticket-api.yaml`](src/main/resources/trouble-ticket-api.yaml). The file is the original specification from the task, unchanged. Error situations it doesn't define are mapped onto its codes in the application (see "Mapping onto contract codes").
 
 ## Scope
 
@@ -211,12 +211,12 @@ The tests are split into three levels:
   - create idempotency (`201`, then `200` with the same `id`),
   - the full flow: create, add a note, close,
   - tenant isolation (a `tenant-a` ticket is invisible to `tenant-b`),
-  - an inactive service (`404 SERVICE_NOT_FOUND`) and a token without `tenant_id` (`403 MISSING_TENANT`),
+  - an inactive service (`404 SERVICE_NOT_FOUND`) and a token without `tenant_id` (`403 FORBIDDEN`),
   - a race: 8 parallel requests with the same `externalId` create exactly one ticket,
   - Actuator: the readiness probe is reachable without a token and returns `UP`, and `/actuator/metrics` without a token returns `401`.
 
   The test reads JSON into its own records instead of the production classes, so renaming a field in the API response breaks it, as it should.
-- **`TroubleTicketControllerTest`** (`@WebMvcTest`): the HTTP layer with a mocked service, no database. It checks status codes, the `Location` header, the JSON shape, `401` in `Error` format, error handling (`404`/`405` in `Error` format, `409` on a version conflict, `500` without the internal exception's message) and validation: a parameterized test (`@ParameterizedTest`) goes through a list of invalid request bodies and expects `400 VALIDATION_ERROR` with the matching message for each.
+- **`TroubleTicketControllerTest`** (`@WebMvcTest`): the HTTP layer with a mocked service, no database. It checks status codes, the `Location` header, the JSON shape, `401` in `Error` format, error handling (unknown path `403`, `405` and `415` mapped onto contract codes, `409` on a version conflict, `500` without the internal exception's message) and validation: a parameterized test (`@ParameterizedTest`) goes through a list of invalid request bodies and expects `400 VALIDATION_ERROR` with the matching message for each.
 - **`TroubleTicketServiceTest`**: unit tests of the service (JUnit 5 + Mockito), no database. The ticket repository, `ServiceCatalog` and `CurrentTenant` are mocked. They cover:
   - creating a ticket and assigning the tenant from the authentication context,
   - idempotency: for an existing `(tenantId, externalId)` the existing ticket is returned, with no save and without overwriting the description or notes,
@@ -295,29 +295,42 @@ Errors handled by the application use the `Error` format (`code`, `message`, `re
 | Missing or invalid field (`@Valid` validation)                  | 400    | `VALIDATION_ERROR`         |
 | Disallowed status value, unknown field, wrong type, broken JSON | 400    | `VALIDATION_ERROR`         |
 | Missing or invalid / expired token                              | 401    | `UNAUTHORIZED`             |
-| Token without a `tenant_id` claim                               | 403    | `MISSING_TENANT`           |
-| Valid token, but a path outside `/api/v1` and the docs          | 403    | `FORBIDDEN`                |
+| Token without a `tenant_id` claim                               | 403    | `FORBIDDEN`                |
+| Valid token, but an unknown path (inside or outside `/api/v1`)  | 403    | `FORBIDDEN`                |
 | Ticket doesn't exist or belongs to another tenant               | 404    | `TROUBLE_TICKET_NOT_FOUND` |
 | Service doesn't exist, is inactive or belongs to another tenant | 404    | `SERVICE_NOT_FOUND`        |
-| Unknown path under `/api/v1` (with a valid token)               | 404    | `NOT_FOUND`                |
-| Disallowed HTTP method (e.g. `DELETE`)                          | 405    | `METHOD_NOT_ALLOWED`       |
+| Disallowed HTTP method (e.g. `DELETE`)                          | 405    | `VALIDATION_ERROR`         |
 | Concurrent modification of the same ticket (`@Version`)         | 409    | `CONFLICT`                 |
-| `Content-Type` header other than JSON                           | 415    | `UNSUPPORTED_MEDIA_TYPE`   |
+| `Content-Type` header other than JSON                           | 415    | `VALIDATION_ERROR`         |
 | Unexpected error                                                | 500    | `INTERNAL_ERROR`           |
 
-All codes, their HTTP status and default message are defined in one place, the `ErrorCode` enum, used both by `GlobalExceptionHandler` and by the 401/403 error handling (`JsonSecurityErrorHandler`). The contract defines the codes `VALIDATION_ERROR`, `UNAUTHORIZED`, `FORBIDDEN`, `SERVICE_NOT_FOUND` and `TROUBLE_TICKET_NOT_FOUND`. The others describe situations the contract doesn't cover. `MISSING_TENANT` is a more specific counterpart of `FORBIDDEN`, and the rest replace Spring Boot's default format, so every error response has the `Error` shape and a `requestId`.
+All codes, their HTTP status and default message are defined in one place, the `ErrorCode` enum, used both by `GlobalExceptionHandler` and by the 401/403 error handling (`JsonSecurityErrorHandler`). Each enum constant names a situation, and its `code()` is the value written to `Error.code`, so a situation the contract doesn't define can still return a contract code.
+
+#### Mapping onto contract codes
+The contract defines five codes: `VALIDATION_ERROR`, `UNAUTHORIZED`, `FORBIDDEN`, `SERVICE_NOT_FOUND` and `TROUBLE_TICKET_NOT_FOUND`. A client written strictly against it may not recognize any other code, so situations the contract doesn't cover are mapped onto a contract code where one fits honestly. The test for "honestly": a client that reacts to the code must still do the right thing.
+
+| Situation (`ErrorCode` constant)        | Returned                    | Why                                                                                                          |
+|-----------------------------------------|-----------------------------|--------------------------------------------------------------------------------------------------------------|
+| Unknown path (`NOT_FOUND`)              | `403 FORBIDDEN`             | Paths outside `/api/v1` already return `403 FORBIDDEN` (`denyAll` in `SecurityConfig`); now every unknown path behaves the same. The contract's 404 codes name a specific ticket or service, which a URL typo isn't. |
+| Disallowed method (`METHOD_NOT_ALLOWED`) | `405 VALIDATION_ERROR`      | The client has to fix the request, which is what `VALIDATION_ERROR` means. The `405` status stays, so HTTP tools still see the standard status and the `Allow` header. |
+| Wrong `Content-Type` (`UNSUPPORTED_MEDIA_TYPE`) | `415 VALIDATION_ERROR` | Same reasoning: a client mistake, with the standard HTTP status kept.                                       |
+| No `tenant_id` (`MISSING_TENANT`)       | `403 FORBIDDEN`             | Same status, and the contract code for "authenticated, but not allowed". The message still says the `tenant_id` is missing. |
+
+Two situations have no honest contract equivalent and keep their own code:
+- **`409 CONFLICT`**: the right reaction is to retry the same request. `VALIDATION_ERROR` would tell the client to change the request, and the 404 codes would say the ticket is gone.
+- **`500 INTERNAL_ERROR`**: a bug on the server. Every contract code would blame the client or claim a resource is missing.
 
 A request body that can't be read (`HttpMessageNotReadableException`: unknown status value, unknown field, wrong type, broken JSON) returns `400 VALIDATION_ERROR`. The message names only the field (e.g. `Field 'status' has an invalid value`), not Jackson's original message, which would reveal class names.
 
 A disallowed status is reported by the service with `InvalidStatusException`, which `GlobalExceptionHandler` maps to `400 VALIDATION_ERROR`, like the other validation errors.
 
 The client gets the exception message only for the application's own exceptions (`TicketNotFoundException`, `ServiceNotFoundException`, `InvalidStatusException`, `MissingTenantException`). Their messages only repeat what the client sent (e.g. the `id`), so they reveal nothing. Every other exception gets a fixed message from `ErrorCode`:
-- Errors from Spring MVC itself (unknown path, disallowed method, wrong `Content-Type`) keep their HTTP status (`404`, `405`, `415`).
+- Errors from Spring MVC itself (unknown path, disallowed method, wrong `Content-Type`) are mapped onto contract codes (see "Mapping onto contract codes").
 - Any other exception is a program bug: its details (message and stack trace) go to the log together with the `requestId`, and the client gets `500 INTERNAL_ERROR` with a generic message and the same `requestId`, which it can quote when reporting the problem. An exception message can come from a library (e.g. a SQL fragment), so it is never returned to the client.
 
 An earlier version returned the message of every `IllegalArgumentException` as `400 ILLEGAL_ARGUMENT`, and other errors in Spring Boot's default format.
 
-401 and 403 errors are raised in the Spring Security filter chain, before the controller, so they are handled by the `AuthenticationEntryPoint` and `AccessDeniedHandler` (`JsonSecurityErrorHandler`), not by `@RestControllerAdvice`. The exception is `MISSING_TENANT`: a missing `tenant_id` is only detected by `CurrentTenant` in the service, and `GlobalExceptionHandler` returns the `403`.
+401 and 403 errors are raised in the Spring Security filter chain, before the controller, so they are handled by the `AuthenticationEntryPoint` and `AccessDeniedHandler` (`JsonSecurityErrorHandler`), not by `@RestControllerAdvice`. The exception is a missing `tenant_id`: it is only detected by `CurrentTenant` in the service, and `GlobalExceptionHandler` returns the `403 FORBIDDEN` (`ErrorCode.MISSING_TENANT`).
 
 I treat a correctly signed token without `tenant_id` as a lack of permission (`403`): the identity is verified, but the data scope can't be determined.
 
@@ -355,6 +368,6 @@ As the specification says, the ticket list supports no pagination or filtering. 
 - **Token lifetime:** the JWT validator checks `exp` and `nbf` only when they are present. A token without `exp` is accepted forever.
 - **Database schema:** Flyway migrations run when the application starts. With several instances or large migrations, it's better to run them as a separate deployment step.
 - **Service catalog:** the `services` table is a minimal substitute for an external catalog. There is no endpoint for managing services.
-- **Codes outside the contract:** `NOT_FOUND`, `METHOD_NOT_ALLOWED`, `CONFLICT`, `UNSUPPORTED_MEDIA_TYPE` and `INTERNAL_ERROR` don't appear in the contract. A client written strictly against the specification may not recognize them.
+- **Codes outside the contract:** `CONFLICT` (409) and `INTERNAL_ERROR` (500) have no honest equivalent among the contract's codes, so they stay as they are (see "Mapping onto contract codes"). A client written strictly against the specification should treat an unknown `code` by its HTTP status.
 - **Logging:** the configuration logs every SQL query (`show-sql`, `org.hibernate.SQL: DEBUG`), which is handy locally but too verbose for production.
 - **Metrics:** they are available through `/actuator/metrics`, but aren't exported to a monitoring system (e.g. Prometheus). That would need an extra dependency (`micrometer-registry-prometheus`) and something that scrapes them.

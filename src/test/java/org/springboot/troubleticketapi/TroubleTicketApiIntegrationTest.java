@@ -74,7 +74,7 @@ class TroubleTicketApiIntegrationTest {
     @Test
     void tokenWithoutExpShouldReturn401() {
         ErrorJson error = client.get()
-                .header("Authorization", bearerWithoutExp("tenant-a"))
+                .header("Authorization", bearerWithoutExp())
                 .exchange()
                 .expectStatus()
                 .isUnauthorized()
@@ -87,7 +87,7 @@ class TroubleTicketApiIntegrationTest {
 
     @Test
     void expiredTokenShouldReturn401() {
-        String expiredToken = bearerExpired("tenant-a");
+        String expiredToken = bearerExpired();
 
         ErrorJson error = client.get()
                 .header("Authorization", expiredToken)
@@ -200,7 +200,8 @@ class TroubleTicketApiIntegrationTest {
                 .returnResult()
                 .getResponseBody();
 
-        assertThat(error).extracting(ErrorJson::code).isEqualTo("MISSING_TENANT");
+        assertThat(error).extracting(ErrorJson::code).isEqualTo("FORBIDDEN");
+        assertThat(error).extracting(ErrorJson::message).asString().contains("tenant_id");
     }
 
     @Test
@@ -208,31 +209,31 @@ class TroubleTicketApiIntegrationTest {
         // given: 8 requests with the same externalId, released at the same moment
         String body = createJson(uniqueExternalId(), ACTIVE_SERVICE);
         int requests = 8;
-        ExecutorService pool = Executors.newFixedThreadPool(requests);
         CountDownLatch start = new CountDownLatch(1);
         List<Future<Integer>> responses = new ArrayList<>();
-
-        // when
-        for (int i = 0; i < requests; i++) {
-            responses.add(pool.submit(() -> {
-                start.await();
-                return client.post()
-                        .header("Authorization", bearer("tenant-a"))
-                        .contentType(MediaType.APPLICATION_JSON)
-                        .body(body)
-                        .exchange()
-                        .returnResult(String.class)
-                        .getStatus()
-                        .value();
-            }));
-        }
-        start.countDown();
-
         List<Integer> statuses = new ArrayList<>();
-        for (Future<Integer> response : responses) {
-            statuses.add(response.get(30, TimeUnit.SECONDS));
+
+        // when: close() at the end of the try waits for every submitted request
+        try (ExecutorService pool = Executors.newFixedThreadPool(requests)) {
+            for (int i = 0; i < requests; i++) {
+                responses.add(pool.submit(() -> {
+                    start.await();
+                    return client.post()
+                            .header("Authorization", bearer("tenant-a"))
+                            .contentType(MediaType.APPLICATION_JSON)
+                            .body(body)
+                            .exchange()
+                            .returnResult(String.class)
+                            .getStatus()
+                            .value();
+                }));
+            }
+            start.countDown();
+
+            for (Future<Integer> response : responses) {
+                statuses.add(response.get(30, TimeUnit.SECONDS));
+            }
         }
-        pool.shutdown();
 
         assertThat(statuses).containsOnly(201, 200);
         assertThat(statuses).filteredOn(status -> status == 201).hasSize(1);
@@ -294,44 +295,32 @@ class TroubleTicketApiIntegrationTest {
         return "it-" + UUID.randomUUID();
     }
 
+    /** Valid token for the tenant (null: no tenant_id claim), expiring in 5 minutes. */
     private static String bearer(String tenant) {
-        try {
-            JWTClaimsSet.Builder claims = new JWTClaimsSet.Builder()
-                    .subject("integration-test")
-                    .expirationTime(Date.from(Instant.now().plusSeconds(300)));
-            if (tenant != null) {
-                claims.claim("tenant_id", tenant);
-            }
-            SignedJWT jwt = new SignedJWT(new JWSHeader(JWSAlgorithm.HS256), claims.build());
-            jwt.sign(new MACSigner(JWT_SECRET.getBytes(StandardCharsets.UTF_8)));
-            return "Bearer " + jwt.serialize();
-        } catch (JOSEException e) {
-            throw new IllegalStateException(e);
-        }
+        return signed(claims(tenant).expirationTime(Date.from(Instant.now().plusSeconds(300))));
     }
 
-    private static String bearerWithoutExp(String tenant) {
-        try {
-            JWTClaimsSet.Builder claims = new JWTClaimsSet.Builder().subject("integration-test"); // no exp claim
-            if (tenant != null) {
-                claims.claim("tenant_id", tenant);
-            }
-            SignedJWT jwt = new SignedJWT(new JWSHeader(JWSAlgorithm.HS256), claims.build());
-            jwt.sign(new MACSigner(JWT_SECRET.getBytes(StandardCharsets.UTF_8)));
-            return "Bearer " + jwt.serialize();
-        } catch (JOSEException e) {
-            throw new IllegalStateException(e);
-        }
+    /** Correctly signed tenant-a token without the exp claim. */
+    private static String bearerWithoutExp() {
+        return signed(claims("tenant-a"));
     }
 
-    private static String bearerExpired(String tenant) {
+    /** Correctly signed tenant-a token that expired 5 minutes ago, beyond the 60 s clock-skew tolerance. */
+    private static String bearerExpired() {
+        return signed(claims("tenant-a").expirationTime(Date.from(Instant.now().minusSeconds(300))));
+    }
+
+    private static JWTClaimsSet.Builder claims(String tenant) {
+        JWTClaimsSet.Builder claims = new JWTClaimsSet.Builder().subject("integration-test");
+        if (tenant != null) {
+            claims.claim("tenant_id", tenant);
+        }
+        return claims;
+    }
+
+    private static String signed(JWTClaimsSet.Builder claims) {
         try {
-            JWTClaimsSet claims = new JWTClaimsSet.Builder()
-                    .subject("integration-test")
-                    .claim("tenant_id", tenant)
-                    .expirationTime(Date.from(Instant.now().minusSeconds(300))) // 5 minutes in the past
-                    .build();
-            SignedJWT jwt = new SignedJWT(new JWSHeader(JWSAlgorithm.HS256), claims);
+            SignedJWT jwt = new SignedJWT(new JWSHeader(JWSAlgorithm.HS256), claims.build());
             jwt.sign(new MACSigner(JWT_SECRET.getBytes(StandardCharsets.UTF_8)));
             return "Bearer " + jwt.serialize();
         } catch (JOSEException e) {

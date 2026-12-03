@@ -217,20 +217,32 @@ class TroubleTicketControllerTest {
     }
 
     @Test
-    void unsupportedHttpMethodReturns405InErrorFormat() throws Exception {
+    void unsupportedHttpMethodReturns405WithContractCode() throws Exception {
         mockMvc.perform(delete(URL + "/" + TicketFixtures.TICKET_ID).with(tenantA()))
                 .andExpectAll(
                         status().isMethodNotAllowed(),
-                        jsonPath("$.code").value("METHOD_NOT_ALLOWED"),
+                        jsonPath("$.code").value("VALIDATION_ERROR"),
                         jsonPath("$.requestId", notNullValue()));
     }
 
     @Test
-    void unknownPathReturns404InErrorFormat() throws Exception {
+    void unsupportedContentTypeReturns415WithContractCode() throws Exception {
+        mockMvc.perform(post(URL)
+                        .with(tenantA())
+                        .contentType(MediaType.TEXT_PLAIN)
+                        .content("not json"))
+                .andExpectAll(
+                        status().isUnsupportedMediaType(),
+                        jsonPath("$.code").value("VALIDATION_ERROR"),
+                        jsonPath("$.requestId", notNullValue()));
+    }
+
+    @Test
+    void unknownPathReturns403LikeAnyPathOutsideTheApi() throws Exception {
         mockMvc.perform(get("/api/v1/unknown").with(tenantA()))
                 .andExpectAll(
-                        status().isNotFound(),
-                        jsonPath("$.code").value("NOT_FOUND"),
+                        status().isForbidden(),
+                        jsonPath("$.code").value("FORBIDDEN"),
                         jsonPath("$.requestId", notNullValue()));
     }
 

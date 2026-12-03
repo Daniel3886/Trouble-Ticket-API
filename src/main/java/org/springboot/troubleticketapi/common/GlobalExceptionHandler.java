@@ -77,7 +77,7 @@ class GlobalExceptionHandler {
     }
 
     private ResponseEntity<Error> error(ErrorCode code, String message, HttpServletRequest request) {
-        return ResponseEntity.status(code.status()).body(new Error(code.name(), message, requestId(request)));
+        return ResponseEntity.status(code.status()).body(new Error(code.code(), message, requestId(request)));
     }
 
     private String requestId(HttpServletRequest request) {

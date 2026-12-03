@@ -94,10 +94,10 @@ Demo services from `db/seed`: `987654321` tenant-a active, `987654323` tenant-a 
 | 5.6 | Close unknown ticket | `404 TROUBLE_TICKET_NOT_FOUND` |
 | 6.1 | No token | `401 UNAUTHORIZED`, `requestId` = `X-Request-ID` header |
 | 6.2 | Tampered token | `401 UNAUTHORIZED` |
-| 6.3 | Valid token without `tenant_id` | `403` (app returns code `MISSING_TENANT`) |
+| 6.3 | Valid token without `tenant_id` | `403 FORBIDDEN` (message names the missing `tenant_id`) |
 
 Every error body has the `Error` shape: `code`, `message`, `requestId`.
 
 Outside the contract (not in the file): a wrong HTTP method (e.g. `DELETE`) returns
-`405 METHOD_NOT_ALLOWED`, an unknown path under `/api/v1` with a valid token returns `404 NOT_FOUND`,
-and any other path returns `403 FORBIDDEN`. All of them use the `Error` shape.
+`405` with code `VALIDATION_ERROR`, and any unknown path, under `/api/v1` or not, returns `403 FORBIDDEN`.
+All of them use the `Error` shape and a contract code (see the main README, "Mapping onto contract codes").

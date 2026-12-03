@@ -21,7 +21,7 @@ class JsonSecurityErrorHandler {
     public void write(HttpServletRequest request, HttpServletResponse response, ErrorCode code) throws IOException {
         response.setStatus(code.status().value());
         response.setContentType(MediaType.APPLICATION_JSON_VALUE);
-        jsonMapper.writeValue(response.getOutputStream(), new Error(code.name(), code.defaultMessage(), (String)
+        jsonMapper.writeValue(response.getOutputStream(), new Error(code.code(), code.defaultMessage(), (String)
                 request.getAttribute(RequestIdFilter.REQUEST_ID_ATTRIBUTE)));
     }
 }
