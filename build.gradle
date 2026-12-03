@@ -11,7 +11,7 @@ plugins {
 }
 
 group = 'org.springboot'
-version = '1.1.0'
+version = '1.2.0'
 description = 'TroubleTicketApi'
 
 spotless {
