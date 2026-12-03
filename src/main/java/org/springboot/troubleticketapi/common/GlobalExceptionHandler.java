@@ -3,8 +3,7 @@ package org.springboot.troubleticketapi.common;
 import jakarta.servlet.http.HttpServletRequest;
 import java.util.Objects;
 import java.util.stream.Collectors;
-import org.slf4j.Logger;
-import org.slf4j.LoggerFactory;
+import lombok.extern.slf4j.Slf4j;
 import org.springboot.troubleticketapi.security.MissingTenantException;
 import org.springboot.troubleticketapi.servicecatalog.ServiceNotFoundException;
 import org.springboot.troubleticketapi.ticket.InvalidStatusException;
@@ -20,10 +19,9 @@ import org.springframework.web.bind.annotation.RestControllerAdvice;
 import tools.jackson.core.JacksonException;
 import tools.jackson.databind.exc.UnrecognizedPropertyException;
 
+@Slf4j
 @RestControllerAdvice
 class GlobalExceptionHandler {
-
-    private static final Logger log = LoggerFactory.getLogger(GlobalExceptionHandler.class);
 
     @ExceptionHandler(TicketNotFoundException.class)
     public ResponseEntity<Error> handleTroubleTicketNotFound(TicketNotFoundException e, HttpServletRequest request) {
@@ -57,8 +55,7 @@ class GlobalExceptionHandler {
     }
 
     @ExceptionHandler(OptimisticLockingFailureException.class)
-    public ResponseEntity<Error> handleConcurrentModification(
-            OptimisticLockingFailureException e, HttpServletRequest request) {
+    public ResponseEntity<Error> handleConcurrentModification(HttpServletRequest request) {
         return error(ErrorCode.CONFLICT, ErrorCode.CONFLICT.defaultMessage(), request);
     }
 
