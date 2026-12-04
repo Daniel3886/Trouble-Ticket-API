@@ -1,11 +1,16 @@
-# Dependabot checks these dependencies weekly and opens a pull request for each patch update
-# and merged is automatically once CI passes
+# Dependabot checks these dependencies weekly. All of a week's patch updates for one ecosystem
+# arrive as ONE grouped pull request (one CI run, no conflicts between updates), which is merged
+# automatically once CI passes (.github/workflows/dependabot-auto-merge.yml).
+# Minor and major updates are ignored.
 version: 2
 updates:
   - package-ecosystem: gradle
     directory: /
     schedule:
       interval: weekly
+    groups:
+      gradle-patches:
+        patterns: ["*"]
     ignore:
       - dependency-name: "*"
         update-types: ["version-update:semver-major", "version-update:semver-minor"]
@@ -14,6 +19,9 @@ updates:
     directory: /
     schedule:
       interval: weekly
+    groups:
+      docker-patches:
+        patterns: ["*"]
     ignore:
       - dependency-name: "*"
         update-types: ["version-update:semver-major", "version-update:semver-minor"]
@@ -22,6 +30,9 @@ updates:
     directory: /
     schedule:
       interval: weekly
+    groups:
+      github-actions-patches:
+        patterns: ["*"]
     ignore:
       - dependency-name: "*"
         update-types: ["version-update:semver-major", "version-update:semver-minor"]
