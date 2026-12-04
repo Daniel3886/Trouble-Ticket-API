@@ -252,20 +252,6 @@ The Docker image builds only the jar, with `./gradlew bootJar`, which doesn't ru
 
 The workflow doesn't deploy the application or publish the image: the project has no target environment.
 
-### Optional: Claude PR review
-
-`.github/workflows/claude-review.yml` asks Claude to review a pull request and post its findings as PR comments. It is off by default and never runs on its own:
-- it runs only when the `claude-review` label is **added** to a PR (one review per addition; to review again, remove and re-add the label),
-- it needs a `CLAUDE_CODE_OAUTH_TOKEN` repository secret; without it the job fails at the Claude step and nothing is reviewed,
-- PRs from forks are skipped, since GitHub doesn't pass secrets to them.
-
-To enable it in your copy of the repository:
-1. Run `claude setup-token` (Claude Code CLI, Pro/Max subscription) and copy the token it prints. Reviews then count against your subscription's usage limits, not API billing.
-2. In the repository, go to Settings → Secrets and variables → Actions and add the secret `CLAUDE_CODE_OAUTH_TOKEN`.
-3. Create a `claude-review` label and add it to the PR you want reviewed.
-
-To switch it off again, delete the secret (or just stop using the label).
-
 ## Code style
 
 Formatting is enforced by Spotless with palantir-java-format (google-java-format style, 120 characters per line, 4-space indent), so the style doesn't depend on IDE settings or on who wrote the code.
