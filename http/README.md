@@ -6,7 +6,7 @@ the status code, the `Error.code`, and the important body fields and headers.
 
 ## Setup
 
-Start the stack: `docker compose up --build`. That's all: no environment has to be selected.
+Start the stack: `cp .env.example .env` (once), then `docker compose up --build`. No IntelliJ environment has to be selected.
 
 All variables are declared at the top of `trouble-ticket-api.http` as in-file variables
 (`@baseUrl = ...`, `@tokenA = ...`), so they resolve however the file is run, including
@@ -19,8 +19,8 @@ right-click → **Run All** on the file, which always runs without an environmen
 | `tokenB`        | JWT for `tenant-b`                                |
 | `tokenNoTenant` | JWT with an empty `tenant_id` (for the 403 check) |
 
-The tokens are valid for 1 year and are signed with the local default `JWT_SECRET`. They are
-committed on purpose: that secret is already public in `compose.yaml`, so anyone can mint the same
+The tokens are valid for 1 year and are signed with the local `JWT_SECRET` from `.env.example`. They
+are committed on purpose: that secret is already public in `.env.example`, so anyone can mint the same
 tokens, and they don't work against an app with a real secret. If you change `JWT_SECRET` in `.env`
 (or requests return 401), regenerate them with the commands in the file's header and paste them in.
 
@@ -94,10 +94,10 @@ Demo services from `db/seed`: `987654321` tenant-a active, `987654323` tenant-a 
 | 5.6 | Close unknown ticket | `404 TROUBLE_TICKET_NOT_FOUND` |
 | 6.1 | No token | `401 UNAUTHORIZED`, `requestId` = `X-Request-ID` header |
 | 6.2 | Tampered token | `401 UNAUTHORIZED` |
-| 6.3 | Valid token without `tenant_id` | `403` (app returns code `MISSING_TENANT`) |
+| 6.3 | Valid token without `tenant_id` | `403 FORBIDDEN` (message names the missing `tenant_id`) |
 
 Every error body has the `Error` shape: `code`, `message`, `requestId`.
 
 Outside the contract (not in the file): a wrong HTTP method (e.g. `DELETE`) returns
-`405 METHOD_NOT_ALLOWED`, an unknown path under `/api/v1` with a valid token returns `404 NOT_FOUND`,
-and any other path returns `403 FORBIDDEN`. All of them use the `Error` shape.
+`405` with code `VALIDATION_ERROR`, and any unknown path, under `/api/v1` or not, returns `403 FORBIDDEN`.
+All of them use the `Error` shape and a contract code (see the main README, "Mapping onto contract codes").

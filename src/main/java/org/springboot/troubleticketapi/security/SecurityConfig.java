@@ -1,7 +1,8 @@
 package org.springboot.troubleticketapi.security;
 
-import com.fasterxml.jackson.databind.ObjectMapper;
 import java.nio.charset.StandardCharsets;
+import java.time.Instant;
+import java.util.List;
 import javax.crypto.SecretKey;
 import javax.crypto.spec.SecretKeySpec;
 import org.springboot.troubleticketapi.common.ErrorCode;
@@ -13,20 +14,14 @@ import org.springframework.security.config.annotation.web.builders.HttpSecurity;
 import org.springframework.security.config.annotation.web.configuration.EnableWebSecurity;
 import org.springframework.security.config.annotation.web.configurers.AbstractHttpConfigurer;
 import org.springframework.security.config.http.SessionCreationPolicy;
-import org.springframework.security.oauth2.jwt.JwtDecoder;
-import org.springframework.security.oauth2.jwt.JwtValidators;
-import org.springframework.security.oauth2.jwt.NimbusJwtDecoder;
+import org.springframework.security.oauth2.core.OAuth2TokenValidator;
+import org.springframework.security.oauth2.jwt.*;
 import org.springframework.security.oauth2.server.resource.web.authentication.BearerTokenAuthenticationFilter;
 import org.springframework.security.web.SecurityFilterChain;
 
 @Configuration
 @EnableWebSecurity
 class SecurityConfig {
-
-    @Bean
-    ObjectMapper objectMapper() {
-        return new ObjectMapper().findAndRegisterModules();
-    }
 
     @Bean
     SecurityFilterChain securityFilterChain(
@@ -58,9 +53,10 @@ class SecurityConfig {
     @Bean
     JwtDecoder jwtDecoder(@Value("${app.security.jwt-secret}") String jwtSecret) {
         SecretKey key = new SecretKeySpec(jwtSecret.getBytes(StandardCharsets.UTF_8), "HmacSHA256");
+        OAuth2TokenValidator<Jwt> expRequired = new JwtClaimValidator<Instant>(JwtClaimNames.EXP, exp -> exp != null);
 
         NimbusJwtDecoder decoder = NimbusJwtDecoder.withSecretKey(key).build();
-        decoder.setJwtValidator(JwtValidators.createDefault());
+        decoder.setJwtValidator(JwtValidators.createDefaultWithValidators(List.of(expRequired)));
         return decoder;
     }
 }

@@ -60,7 +60,7 @@ class TroubleTicketServiceTest {
         assertEquals("OK-123456", response.ticket().externalId());
         assertEquals(987654321L, response.ticket().serviceId());
         assertEquals("No data connection", response.ticket().description());
-        assertEquals("new", response.ticket().status().getValue());
+        assertEquals(TroubleTicketStatus.NEW, response.ticket().status());
         assertEquals("Initial note", response.ticket().notes().getFirst().text());
         assertTrue(response.created());
 

@@ -6,13 +6,13 @@ spring:
     import: optional:file:.env[.properties]
 
   datasource:
-    url: ${SPRING_DATASOURCE_URL:jdbc:postgresql://localhost:5432/trouble_ticket}
-    username: ${POSTGRES_USER:ticket_user}
-    password: ${POSTGRES_PASSWORD:local_dev_password}
+    url: ${SPRING_DATASOURCE_URL}
+    username: ${POSTGRES_USER}
+    password: ${POSTGRES_PASSWORD}
     driver-class-name: org.postgresql.Driver
 
   flyway:
-    locations: ${FLYWAY_LOCATIONS:classpath:db/migration}
+    enabled: false
 
   jpa:
     hibernate:
@@ -48,4 +48,4 @@ logging:
     level: "%5p [%X{X-Request-ID:-}]"
 app:
   security:
-    jwt-secret: ${JWT_SECRET:local-dev-secret-change-me-1234567890}
+    jwt-secret: ${JWT_SECRET}

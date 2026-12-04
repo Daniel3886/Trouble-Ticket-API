@@ -56,6 +56,7 @@ Content-Type: application/json
 %}
 
 ### 1.2 Same (tenant, externalId) again -> 200 OK, existing ticket unchanged
+@externalId = variable value
 POST {{baseUrl}}/troubleTicket
 Authorization: Bearer {{tokenA}}
 Content-Type: application/json
@@ -503,14 +504,14 @@ Authorization: Bearer {{tokenA}}tampered
     });
 %}
 
-### 6.3 Valid token without tenant_id -> 403
-# Note: the app returns code MISSING_TENANT; the spec's Forbidden example uses FORBIDDEN.
+### 6.3 Valid token without tenant_id -> 403 FORBIDDEN
 GET {{baseUrl}}/troubleTicket
 Authorization: Bearer {{tokenNoTenant}}
 
 > {%
-    client.test("403 Forbidden in Error format", () => {
+    client.test("403 FORBIDDEN", () => {
         client.assert(response.status === 403, "got " + response.status);
-        client.assert(response.body.code && response.body.message, "Error shape");
+        client.assert(response.body.code === "FORBIDDEN", "code: " + response.body.code);
+        client.assert(response.body.message.includes("tenant_id"), "message: " + response.body.message);
     });
 %}
