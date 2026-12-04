@@ -14,7 +14,6 @@ permissions:
 jobs:
   review:
     name: Claude code review
-    # One run per label addition. Fork PRs are skipped: GitHub doesn't give them secrets.
     if: >-
       github.event.label.name == 'claude-review' &&
       github.event.pull_request.head.repo.full_name == github.repository
